@@ -7,6 +7,7 @@ from tau2.data_model.semantic_communication import CommunicateScoring
 from tau2.data_model.simulation import SimulationRun, TerminationReason
 from tau2.data_model.tasks import RewardType
 from tau2.evaluator.evaluator import EvaluationType, evaluate_simulation
+from tau2.multilingual.factory.task_state import initialize_task_state
 from tau2.multilingual.runtime import language_environment_kwargs, load_language
 from tau2.orchestrator.modes import CommunicationMode
 from tau2.registry import registry
@@ -28,11 +29,7 @@ def test_full_duplex_telecom_replays_user_actions(tool_names, expected_reward):
     assert task.evaluation_criteria.reward_basis == [RewardType.ENV_ASSERTION]
     env_kwargs = language_environment_kwargs(loaded)
     environment = registry.get_env_constructor("telecom")(**env_kwargs)
-    environment.set_state(
-        initialization_data=task.initial_state.initialization_data,
-        initialization_actions=task.initial_state.initialization_actions,
-        message_history=task.initial_state.message_history,
-    )
+    initialize_task_state(environment, task)
 
     timestamp = "2026-01-01T00:00:00Z"
     ticks = []
