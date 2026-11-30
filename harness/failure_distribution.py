@@ -87,6 +87,14 @@ MODEL_LABELS = {
     "phi4mini_instruct_q4km": "Phi-4-mini 3.8B",
 }
 
+MODEL_ORDER = [
+    "qwen9b_q4",
+    "gptoss20b_q4",
+    "deepseek_chat",
+    "qwen4b_q4",
+    "phi4mini_instruct_q4km",
+]
+
 TASK_LABELS = {str(i): f"T{i + 1}" for i in range(10)}
 
 
@@ -198,12 +206,12 @@ def propose(ev: dict) -> tuple[str, str]:
         return "F1", "malformed or rejected tool call"
     if ev["missing_args"] or any(h in text for h in F2_HINTS):
         return "F2", f"{ev['missing_args']} missing required argument(s)"
-    if ev["termination"] == "max_steps" or (ev["termination"] == "too_many_errors" and not failed):
-        return "F6", f"terminated with {ev['termination']}"
     if not ev["has_calls"]:
         return "F6", "no tool call issued"
     if mismatch.startswith("wrong_link") or ev["bad_refs"] or any(KEY_ERROR.search(e) for e in ev["tool_errors"]):
         return "F4", f"entity mismatch ({mismatch}); {ev['bad_refs']} non-UUID company refs"
+    if ev["termination"] == "max_steps" or (ev["termination"] == "too_many_errors" and not failed):
+        return "F6", f"terminated with {ev['termination']}"
     if ev["over"] or ev["under"] or (failed & (STAGE | MISSING)):
         return "F5", f"mutation completeness ({mismatch}; created {ev['created']} vs expected {ev['expected']})"
     if failed & TOTALS:
@@ -247,7 +255,8 @@ def main() -> None:
         trial = path.parent.name.replace("trial_", "")
         ev = extract_evidence(data)
         code, basis = propose(ev)
-        previous = review.get((model_dir, task, trial), {})
+        task_label = TASK_LABELS.get(task, task)
+        previous = review.get((model_dir, task_label, trial), {})
         final_code = (previous.get("final_code") or "").strip().upper()
         used = final_code if final_code else code
         failures[model_dir] += 1
@@ -296,7 +305,10 @@ def main() -> None:
         "|---|---:|" + "---:|" * len(codes) + "---:|",
     ]
     totals = Counter()
-    for model_dir in sorted(failures):
+    def model_order(directory: str) -> int:
+        return MODEL_ORDER.index(directory) if directory in MODEL_ORDER else len(MODEL_ORDER)
+
+    for model_dir in sorted(failures, key=model_order):
         total = failures[model_dir]
         totals.update(counts[model_dir])
         cells = [
