@@ -1,7 +1,7 @@
 """Discrete-time adapter for the atoms cascade, run locally as one bot per call.
 
-Each call spawns the Atoms bot from an Atoms checkout and talks to it as a Twilio media stream over a local WebSocket: tau2's
-8 kHz mu-law caller audio goes out as ``media`` frames, the bot's audio comes
+Each call spawns the Atoms bot from an Atoms checkout and talks to it as a
+Twilio media stream over a local WebSocket: tau2's 8 kHz mu-law caller audio goes out as ``media`` frames, the bot's audio comes
 back the same way, and ``clear`` marks a barge-in. The bot also sends each tool
 call (``atoms_tool_call``, answered with ``atoms_tool_result``) and each word as
 its transport plays it (``atoms_word``), ending each TTS context with
@@ -10,6 +10,8 @@ its transport plays it (``atoms_word``), ending each TTS context with
 The run is configured through the environment:
 
 - ``ATOMS_TAU_REPO``: the Atoms checkout whose ``.venv`` runs the bot.
+- ``ATOMS_TAU_BOT_MODULE``: the bot's module in that checkout, run with
+  ``python -m``.
 - ``ATOMS_TAU_OUTPUT``: the folder each call's bot config, log and traces go to.
 - ``ATOMS_TAU_BOT``: JSON of the agent settings every call shares.
 - ``ATOMS_TAU_ENV_FILE``: the keys file the bot loads.
@@ -123,7 +125,7 @@ class DiscreteTimeAtomsAdapter(DiscreteTimeAdapter):
         reasoning_effort: str | None = None,
         audio_format: AudioFormat | None = None,
     ):
-        """Read the run's settings from the environment ``run.py`` sets."""
+        """Read the run's settings from the environment."""
         if reasoning_effort is not None:
             raise ValueError(
                 "atoms reasoning is set by its model; --reasoning-effort is not supported"
@@ -143,6 +145,7 @@ class DiscreteTimeAtomsAdapter(DiscreteTimeAdapter):
         self.realtime_pacing = True
 
         self._repo = Path(os.environ["ATOMS_TAU_REPO"])
+        self._bot_module = os.environ["ATOMS_TAU_BOT_MODULE"]
         self._output = Path(os.environ["ATOMS_TAU_OUTPUT"])
         self._bot_settings = json.loads(os.environ.get("ATOMS_TAU_BOT") or "{}")
         self._env_file = os.environ.get("ATOMS_TAU_ENV_FILE")
@@ -290,7 +293,7 @@ class DiscreteTimeAtomsAdapter(DiscreteTimeAdapter):
         command = [
             str(self._repo / ".venv" / "bin" / "python"),
             "-m",
-            "atoms.evals.tau_bridge.atoms_tau_bot",
+            self._bot_module,
             "--config",
             str(config_path),
             "--port",

@@ -22,6 +22,7 @@ The run is configured through the environment:
 | Variable | Description |
 |---|---|
 | `ATOMS_TAU_REPO` | The Atoms checkout whose `.venv` runs the bot (required) |
+| `ATOMS_TAU_BOT_MODULE` | The bot's module in that checkout, run with `python -m` (required) |
 | `ATOMS_TAU_OUTPUT` | The folder each call's bot settings, log and traces are written to (required) |
 | `ATOMS_TAU_BOT` | JSON of the agent settings every call shares (optional) |
 | `ATOMS_TAU_ENV_FILE` | The keys file the bot loads (optional) |
@@ -35,7 +36,7 @@ The user simulator generates the caller in real time, as for `openai_live` and `
 ## Run
 
 ```bash
-export ATOMS_TAU_REPO=<atoms checkout> ATOMS_TAU_OUTPUT=<folder for call logs>
+export ATOMS_TAU_REPO=<atoms checkout> ATOMS_TAU_BOT_MODULE=<bot module> ATOMS_TAU_OUTPUT=<folder for call logs>
 tau2 run --audio-native --audio-native-provider atoms --benchmark voice-v1 --speech-complexity regular
 ```
 

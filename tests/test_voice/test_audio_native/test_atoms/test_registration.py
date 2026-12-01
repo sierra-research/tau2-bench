@@ -26,6 +26,7 @@ def test_the_user_simulator_generates_the_caller_in_real_time_by_default():
 
 def test_the_factory_builds_the_adapter(monkeypatch, tmp_path):
     monkeypatch.setenv("ATOMS_TAU_REPO", str(tmp_path))
+    monkeypatch.setenv("ATOMS_TAU_BOT_MODULE", "atoms_bot")
     monkeypatch.setenv("ATOMS_TAU_OUTPUT", str(tmp_path))
     adapter, model = create_adapter(provider="atoms", tick_duration_ms=200)
     assert isinstance(adapter, DiscreteTimeAtomsAdapter)
@@ -34,6 +35,7 @@ def test_the_factory_builds_the_adapter(monkeypatch, tmp_path):
 
 def test_reasoning_effort_is_the_agents_own(monkeypatch, tmp_path):
     monkeypatch.setenv("ATOMS_TAU_REPO", str(tmp_path))
+    monkeypatch.setenv("ATOMS_TAU_BOT_MODULE", "atoms_bot")
     monkeypatch.setenv("ATOMS_TAU_OUTPUT", str(tmp_path))
     with pytest.raises(ValueError):
         DiscreteTimeAtomsAdapter(tick_duration_ms=200, reasoning_effort="high")
