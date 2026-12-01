@@ -127,6 +127,7 @@ jobs:
     timeout-minutes: 240
     outputs:
       manifest_sha256: ${{ steps.manifest.outputs.manifest_sha256 }}
+      tar_sha256: ${{ steps.manifest.outputs.tar_sha256 }}
       file_count: ${{ steps.manifest.outputs.file_count }}
       total_bytes: ${{ steps.manifest.outputs.total_bytes }}
       layout: ${{ steps.stage.outputs.layout }}
@@ -200,7 +201,7 @@ jobs:
             --layout "$VALID_LAYOUT" \
             --out "$RUNNER_TEMP/staged" | tee -a "$GITHUB_OUTPUT"
 
-      - name: Write checksum manifest
+      - name: Write checksum manifest and pack the handoff
         id: manifest
         env:
           UPLOAD_DIR: ${{ steps.stage.outputs.upload_dir }}
@@ -208,30 +209,33 @@ jobs:
           set -euo pipefail
           # The check step rejected control characters and backslashes in names,
           # so each manifest line is "<sha256>  ./<path>".
-          mkdir "$RUNNER_TEMP/manifest"
-          manifest="$RUNNER_TEMP/manifest/MANIFEST.sha256"
-          (cd "$UPLOAD_DIR" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$manifest"
+          out="$RUNNER_TEMP/handoff-out"
+          mkdir "$out"
+          (cd "$UPLOAD_DIR" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$out/MANIFEST.sha256"
+          total_bytes="$(find "$UPLOAD_DIR" -type f -printf '%s\n' | awk '{s+=$1} END {print s+0}')"
+          # One tar file, because artifact uploads reject characters such as "|"
+          # that tau2 task IDs use in file names.
+          tar --format=posix --sort=name --owner=0 --group=0 --numeric-owner \
+            -cf "$out/trajectories.tar" -C "$UPLOAD_DIR" .
+          # Free disk space before the artifact upload.
+          rm -rf "$RUNNER_TEMP/quarantine" "$RUNNER_TEMP/staged"
+          df -h "$RUNNER_TEMP"
           {
-            echo "manifest_sha256=$(sha256sum "$manifest" | cut -d' ' -f1)"
-            echo "file_count=$(wc -l < "$manifest")"
-            echo "total_bytes=$(find "$UPLOAD_DIR" -type f -printf '%s\n' | awk '{s+=$1} END {print s+0}')"
+            echo "manifest_sha256=$(sha256sum "$out/MANIFEST.sha256" | cut -d' ' -f1)"
+            echo "tar_sha256=$(sha256sum "$out/trajectories.tar" | cut -d' ' -f1)"
+            echo "file_count=$(wc -l < "$out/MANIFEST.sha256")"
+            echo "total_bytes=$total_bytes"
           } | tee -a "$GITHUB_OUTPUT"
 
-      - name: Hand off checked files
+      - name: Hand off checked files and manifest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: trajectories-${{ github.run_id }}
-          path: ${{ steps.stage.outputs.upload_dir }}
+          name: handoff-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/handoff-out/trajectories.tar
+            ${{ runner.temp }}/handoff-out/MANIFEST.sha256
           retention-days: 1
-          include-hidden-files: true
-          if-no-files-found: error
-
-      - name: Hand off manifest
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: manifest-${{ github.run_id }}
-          path: ${{ runner.temp }}/manifest/MANIFEST.sha256
-          retention-days: 1
+          compression-level: 0
           if-no-files-found: error
 
       - name: Summary
@@ -263,6 +267,7 @@ jobs:
       PREFIX: ${{ needs.resolve.outputs.dest_prefix }}
       DEST: ${{ needs.resolve.outputs.dest }}
       MANIFEST_SHA256: ${{ needs.download-and-check.outputs.manifest_sha256 }}
+      TAR_SHA256: ${{ needs.download-and-check.outputs.tar_sha256 }}
       FILE_COUNT: ${{ needs.download-and-check.outputs.file_count }}
       TOTAL_BYTES: ${{ needs.download-and-check.outputs.total_bytes }}
       STAGED_LAYOUT: ${{ needs.download-and-check.outputs.layout }}
@@ -285,24 +290,29 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github/scripts
 
-      - name: Download manifest
+      - name: Download the handoff
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: manifest-${{ github.run_id }}
-          path: ${{ runner.temp }}/manifest
+          name: handoff-${{ github.run_id }}
+          path: ${{ runner.temp }}/handoff-in
 
-      - name: Download checked files
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: trajectories-${{ github.run_id }}
-          path: ${{ runner.temp }}/handoff
-
-      - name: Verify files against the manifest
+      - name: Verify the handoff against the manifest
         run: |
           set -euo pipefail
-          manifest="$RUNNER_TEMP/manifest/MANIFEST.sha256"
-          # The manifest hash comes from the download job's outputs, not the artifact.
+          src_dir="$RUNNER_TEMP/handoff-in"
+          manifest="$src_dir/MANIFEST.sha256"
+          # Both hashes come from the download job's outputs, not the artifact.
           echo "${MANIFEST_SHA256}  ${manifest}" | sha256sum --check --strict
+          echo "${TAR_SHA256}  ${src_dir}/trajectories.tar" | sha256sum --check --strict
+          # Only regular files and folders may be in the tar.
+          if tar -tvf "$src_dir/trajectories.tar" | cut -c1 | grep -qv '^[-d]$'; then
+            echo "::error::handoff tar has an entry that is not a regular file or folder"
+            exit 1
+          fi
+          mkdir "$RUNNER_TEMP/handoff"
+          tar -xf "$src_dir/trajectories.tar" -C "$RUNNER_TEMP/handoff" \
+            --no-same-owner --no-same-permissions
+          rm -f "$src_dir/trajectories.tar"
           cd "$RUNNER_TEMP/handoff"
           if [ -n "$(find . ! -type f ! -type d -print -quit)" ]; then
             echo "::error::handoff has an entry that is not a regular file or folder"

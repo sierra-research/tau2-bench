@@ -1,8 +1,8 @@
-name: TEMP egress audit for upload-trajectories (remove before merge)
+name: TEMP egress check for upload-trajectories (remove before merge)
 
 # Runs the download-and-check and handoff steps of upload-trajectories.yml with
-# harden-runner in audit mode against real sources (dry run, no AWS), and logs
-# every DNS name the jobs resolve.
+# harden-runner in block mode, using the allowlists the real workflow computes,
+# against real sources (no AWS). Logs every DNS name the jobs resolve.
 
 on:
   pull_request:
@@ -26,28 +26,38 @@ jobs:
           - id: resia
             source: gs://resia-tau2-voice-trajectories/fullplex-1_resia_2026-11-18
             checksums: SHA256SUMS
-            full: true
+            endpoints: github.com:443 release-assets.githubusercontent.com:443 storage.googleapis.com:443
           - id: hydra
             source: hf://datasets/smallestai/tau-voice-hydra-1.1-2026-11-23
             checksums: ""
-            full: false
+            endpoints: github.com:443 release-assets.githubusercontent.com:443 huggingface.co:443 us.aws.cdn.hf.co:443
+    outputs:
+      resia_manifest: ${{ steps.out.outputs.resia_manifest }}
+      resia_tar: ${{ steps.out.outputs.resia_tar }}
+      hydra_manifest: ${{ steps.out.outputs.hydra_manifest }}
+      hydra_tar: ${{ steps.out.outputs.hydra_tar }}
     env:
       SOURCE: ${{ matrix.source }}
       CHECKSUMS: ${{ matrix.checksums }}
+      EXPECTED_ENDPOINTS: ${{ matrix.endpoints }}
     steps:
       - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: ${{ matrix.endpoints }}
       - name: Capture DNS
         run: (sudo tcpdump -i any -nn -l udp port 53 > "$RUNNER_TEMP/dns.txt" 2>/dev/null &) ; sleep 2
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts
-      - name: Validate
-        run: python3 -I "$SCRIPT" validate --name audit-run --source "$SOURCE" --checksums-file "$CHECKSUMS"
+      - name: Validate (allowlist must match the matrix)
+        run: |
+          set -euo pipefail
+          python3 -I "$SCRIPT" validate --name audit-run --source "$SOURCE" --checksums-file "$CHECKSUMS" | tee "$RUNNER_TEMP/v.txt"
+          test "$(grep '^endpoints=' "$RUNNER_TEMP/v.txt" | cut -d= -f2-)" = "$EXPECTED_ENDPOINTS"
       - name: Quarantine
-        run: mkdir "$RUNNER_TEMP/quarantine" "$RUNNER_TEMP/work" "$RUNNER_TEMP/bin"
+        run: mkdir "$RUNNER_TEMP/quarantine" "$RUNNER_TEMP/work" "$RUNNER_TEMP/bin"; df -h "$RUNNER_TEMP"
       - name: Install gitleaks
         working-directory: ${{ runner.temp }}/work
         run: |
@@ -62,51 +72,56 @@ jobs:
           python3 -I "$SCRIPT" fetch --source "$SOURCE" --dest "$RUNNER_TEMP/quarantine" \
             --work "$RUNNER_TEMP/work" --subdir trajectories --checksums-file "$CHECKSUMS"
       - name: Check
-        if: ${{ matrix.full }}
         run: |
           python3 -I "$SCRIPT" check --root "$RUNNER_TEMP/quarantine" --subdir trajectories \
             --checksums-file "$CHECKSUMS" --gitleaks "$RUNNER_TEMP/bin/gitleaks" \
             --report "$RUNNER_TEMP/report.json"
-      - name: Stage and manifest
-        if: ${{ matrix.full }}
-        id: manifest
+      - name: Stage
+        id: stage
         run: |
-          set -euo pipefail
           python3 -I "$SCRIPT" stage --root "$RUNNER_TEMP/quarantine" --subdir trajectories \
             --layout auto --out "$RUNNER_TEMP/staged" | tee -a "$GITHUB_OUTPUT"
-          mkdir "$RUNNER_TEMP/manifest"
-          manifest="$RUNNER_TEMP/manifest/MANIFEST.sha256"
-          (cd "$RUNNER_TEMP/quarantine/trajectories" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$manifest"
-          echo "manifest_sha256=$(sha256sum "$manifest" | cut -d' ' -f1)" | tee -a "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ matrix.full }}
-        with:
-          name: trajectories-${{ github.run_id }}
-          path: ${{ steps.manifest.outputs.upload_dir }}
-          retention-days: 1
-          include-hidden-files: true
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ matrix.full }}
-        with:
-          name: manifest-${{ github.run_id }}
-          path: ${{ runner.temp }}/manifest/MANIFEST.sha256
-          retention-days: 1
-      - name: Write manifest hash
-        if: ${{ matrix.full }}
+      - name: Manifest and pack (same commands as the real workflow)
+        id: manifest
         env:
-          MANIFEST_SHA256: ${{ steps.manifest.outputs.manifest_sha256 }}
-        run: echo "$MANIFEST_SHA256" > "$RUNNER_TEMP/hash.txt"
+          UPLOAD_DIR: ${{ steps.stage.outputs.upload_dir }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/handoff-out"
+          mkdir "$out"
+          (cd "$UPLOAD_DIR" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$out/MANIFEST.sha256"
+          tar --format=posix --sort=name --owner=0 --group=0 --numeric-owner \
+            -cf "$out/trajectories.tar" -C "$UPLOAD_DIR" .
+          rm -rf "$RUNNER_TEMP/quarantine" "$RUNNER_TEMP/staged"
+          df -h "$RUNNER_TEMP"
+          {
+            echo "manifest_sha256=$(sha256sum "$out/MANIFEST.sha256" | cut -d' ' -f1)"
+            echo "tar_sha256=$(sha256sum "$out/trajectories.tar" | cut -d' ' -f1)"
+          } | tee -a "$GITHUB_OUTPUT"
+      - id: out
+        env:
+          ID: ${{ matrix.id }}
+          M: ${{ steps.manifest.outputs.manifest_sha256 }}
+          T: ${{ steps.manifest.outputs.tar_sha256 }}
+        run: |
+          echo "${ID}_manifest=$M" >> "$GITHUB_OUTPUT"
+          echo "${ID}_tar=$T" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ matrix.full }}
         with:
-          name: hash-${{ github.run_id }}
-          path: ${{ runner.temp }}/hash.txt
+          name: handoff-${{ matrix.id }}-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/handoff-out/trajectories.tar
+            ${{ runner.temp }}/handoff-out/MANIFEST.sha256
           retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
       - name: DNS names
         if: always()
+        env:
+          ID: ${{ matrix.id }}
         run: |
           sleep 2
-          { echo "### DNS names (${{ matrix.id }})"; echo '```'
+          { echo "### DNS names ($ID)"; echo '```'
             grep -oE ' (A|AAAA)\? [^ ]+' "$RUNNER_TEMP/dns.txt" | awk '{print $2}' | sed 's/\.$//' | sort | uniq -c | sort -rn
             echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -114,10 +129,20 @@ jobs:
     needs: download-and-check
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        id: [resia, hydra]
     steps:
       - uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
-          egress-policy: audit
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            sierra-tau-bench-public.s3.us-west-2.amazonaws.com:443
+            s3.us-west-2.amazonaws.com:443
+            sts.us-west-2.amazonaws.com:443
+            sts.amazonaws.com:443
       - name: Capture DNS
         run: (sudo tcpdump -i any -nn -l udp port 53 > "$RUNNER_TEMP/dns.txt" 2>/dev/null &) ; sleep 2
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -126,22 +151,26 @@ jobs:
           sparse-checkout: .github/scripts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: hash-${{ github.run_id }}
-          path: ${{ runner.temp }}/hash
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: manifest-${{ github.run_id }}
-          path: ${{ runner.temp }}/manifest
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: trajectories-${{ github.run_id }}
-          path: ${{ runner.temp }}/handoff
-      - name: Verify files against the manifest (same commands as the upload job)
+          name: handoff-${{ matrix.id }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/handoff-in
+      - name: Verify the handoff (same commands as the upload job)
+        env:
+          MANIFEST_SHA256: ${{ matrix.id == 'resia' && needs.download-and-check.outputs.resia_manifest || needs.download-and-check.outputs.hydra_manifest }}
+          TAR_SHA256: ${{ matrix.id == 'resia' && needs.download-and-check.outputs.resia_tar || needs.download-and-check.outputs.hydra_tar }}
         run: |
           set -euo pipefail
-          MANIFEST_SHA256="$(cat "$RUNNER_TEMP/hash/hash.txt")"
-          manifest="$RUNNER_TEMP/manifest/MANIFEST.sha256"
+          src_dir="$RUNNER_TEMP/handoff-in"
+          manifest="$src_dir/MANIFEST.sha256"
           echo "${MANIFEST_SHA256}  ${manifest}" | sha256sum --check --strict
+          echo "${TAR_SHA256}  ${src_dir}/trajectories.tar" | sha256sum --check --strict
+          if tar -tvf "$src_dir/trajectories.tar" | cut -c1 | grep -qv '^[-d]$'; then
+            echo "::error::handoff tar has an entry that is not a regular file or folder"
+            exit 1
+          fi
+          mkdir "$RUNNER_TEMP/handoff"
+          tar -xf "$src_dir/trajectories.tar" -C "$RUNNER_TEMP/handoff" \
+            --no-same-owner --no-same-permissions
+          rm -f "$src_dir/trajectories.tar"
           cd "$RUNNER_TEMP/handoff"
           if [ -n "$(find . ! -type f ! -type d -print -quit)" ]; then
             echo "::error::handoff has an entry that is not a regular file or folder"
@@ -155,8 +184,10 @@ jobs:
           echo "Verified $(wc -l < "$manifest") files against the manifest."
       - name: DNS names
         if: always()
+        env:
+          ID: ${{ matrix.id }}
         run: |
           sleep 2
-          { echo "### DNS names (handoff)"; echo '```'
+          { echo "### DNS names (handoff $ID)"; echo '```'
             grep -oE ' (A|AAAA)\? [^ ]+' "$RUNNER_TEMP/dns.txt" | awk '{print $2}' | sed 's/\.$//' | sort | uniq -c | sort -rn
             echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"

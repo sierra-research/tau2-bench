@@ -97,8 +97,9 @@ KEY_BOUNDARIES = [_boundary(c) for _, _, c in KEY_PATTERNS]
 BASE_ENDPOINTS = ["github.com:443", "release-assets.githubusercontent.com:443"]
 SOURCE_ENDPOINTS = {
     "gs": ["storage.googleapis.com:443"],
-    # Hugging Face serves small files itself and redirects LFS/Xet files to its CDN.
-    "hf": ["huggingface.co:443", "__HF_CDN__"],
+    # Hugging Face serves small files itself and redirects LFS/Xet files to its
+    # CDN; the audit run saw only us.aws.cdn.hf.co from a GitHub-hosted runner.
+    "hf": ["huggingface.co:443", "us.aws.cdn.hf.co:443"],
 }
 
 MAX_LISTED = 200
