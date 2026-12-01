@@ -1,8 +1,8 @@
 name: Reproduce Submission
 
 # Reruns a sample of a leaderboard submission's tasks with Sierra's API keys
-# and compares the rewards with the submitted ones. The `install` and
-# `reproduce` jobs run submitter code, so each waits for approval in the
+# and compares the rewards with the submitted ones. The `reproduce` job runs
+# submitter code with secrets, so it waits for approval in the
 # `reproduce-submission` environment. Each job blocks network egress except to
 # the hosts it needs. harden-runner sets one policy per job, which is why
 # installing (PyPI, apt) and running (provider APIs, with secrets) are separate
@@ -97,13 +97,13 @@ jobs:
           path: .github/scripts/reproduce_submission.py
           retention-days: 1
 
-  # Builds the venv with network access to package hosts and no secrets. The
-  # system Python keeps the venv valid at the same path in the next job.
+  # Builds the venv with network access to package hosts and no secrets. Not
+  # gated: only users with write access can dispatch. The system Python keeps
+  # the venv valid at the same path in the next job.
   install:
     needs: resolve
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    environment: reproduce-submission
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0

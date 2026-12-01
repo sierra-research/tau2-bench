@@ -824,10 +824,12 @@ English pack's reviewed versions, so the workflow refuses those IDs (listed in
 
 The `resolve` job checks the inputs and pins the commit. Its job summary shows
 the PR head SHA, the provider host, the commit that will run, the command and
-the secrets it will get. Two jobs then wait for approval in turn. `install`
-builds the environment with access to GitHub, PyPI and the Ubuntu mirrors and no
-secrets. `reproduce` runs the tasks with the secrets and network access only to
-`api.openai.com`, `api.elevenlabs.io` (voice) and the provider host.
+the secrets it will get. `install` then builds the environment with access to
+GitHub, PyPI and the Ubuntu mirrors and no secrets. It does not wait for
+approval, because it holds no secrets and only users with write access can
+dispatch the workflow. `reproduce` waits for one approval per run, then runs the tasks with the secrets
+and network access only to `api.openai.com`, `api.elevenlabs.io` (voice) and the
+provider host.
 harden-runner enforces both allowlists and sets one policy per job, which is
 why installing and running are separate jobs. The `report` job writes the
 reward for each task and, when the submission's trajectories are on the public
