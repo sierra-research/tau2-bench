@@ -119,7 +119,7 @@ jobs:
       - name: Install dependencies
         working-directory: code
         env:
-          EXTRA: ${{ fromJSON(needs.resolve.outputs.plan).voice && 'voice' || '' }}
+          EXTRA: ${{ fromJSON(needs.resolve.outputs.plan).extra }}
         run: uv sync ${EXTRA:+--extra "$EXTRA"}
 
       # The only step with secrets. Unrequested allowlisted secrets resolve to
@@ -144,6 +144,9 @@ jobs:
           LAUNA_API_KEY: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'LAUNA_API_KEY') && secrets.LAUNA_API_KEY || '' }}
           LAUNA_WS_URL: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'LAUNA_WS_URL') && secrets.LAUNA_WS_URL || '' }}
           OPENROUTER_API_KEY: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'OPENROUTER_API_KEY') && secrets.OPENROUTER_API_KEY || '' }}
+          RESIA_API_KEY: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'RESIA_API_KEY') && secrets.RESIA_API_KEY || '' }}
+          RESIA_FULLPLEX_BACKEND_MODEL: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'RESIA_FULLPLEX_BACKEND_MODEL') && secrets.RESIA_FULLPLEX_BACKEND_MODEL || '' }}
+          RESIA_FULLPLEX_URL: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'RESIA_FULLPLEX_URL') && secrets.RESIA_FULLPLEX_URL || '' }}
         run: python3 trusted/.github/scripts/reproduce_submission.py run
 
       - name: Upload results

@@ -848,9 +848,11 @@ This scan catches accidental leaks, not deliberate exfiltration.
    `PHONIC_API_KEY`, `AVARTHA_API_KEY`, `APRIEL_REALTIME_API_KEY`,
    `APRIEL_REALTIME_BASE_URL`, `APRIEL_CLOUD_AUTH_TOKEN`, `PINE_API_KEY`,
    `PINE_REALTIME_BASE_URL`, `SMALLEST_API_KEY`, `SMALLEST_WS_URL`,
-   `LAUNA_API_KEY`, `LAUNA_WS_URL`, `OPENROUTER_API_KEY`. Each one reaches the
+   `LAUNA_API_KEY`, `LAUNA_WS_URL`, `OPENROUTER_API_KEY`, `RESIA_API_KEY`,
+   `RESIA_FULLPLEX_BACKEND_MODEL`, `RESIA_FULLPLEX_URL`. Each one reaches the
    agent as the environment variable of the same name, only when a run names
-   it. To allow a new name, add it to `ALLOWED_EXTRA_SECRETS` in
+   it. The output scan skips names ending in `_URL` or `_MODEL`, because runs
+   may record those settings. To allow a new name, add it to `ALLOWED_EXTRA_SECRETS` in
    `.github/scripts/reproduce_submission.py` and to the `Run tasks` step env in
    the workflow.
 

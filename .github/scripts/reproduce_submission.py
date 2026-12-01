@@ -57,7 +57,13 @@ ALLOWED_EXTRA_SECRETS = (
     "LAUNA_API_KEY",
     "LAUNA_WS_URL",
     "OPENROUTER_API_KEY",
+    "RESIA_API_KEY",
+    "RESIA_FULLPLEX_BACKEND_MODEL",
+    "RESIA_FULLPLEX_URL",
 )
+# Endpoint and model settings, not credentials: runs may record them, so the
+# output scan skips them.
+NOT_SCANNED_SUFFIXES = ("_URL", "_MODEL")
 # Released voice-v1 settings (src/tau2/config.py); a --benchmark none sample
 # would otherwise use the custom-run defaults.
 VOICE_V1_FLAGS = [
@@ -282,6 +288,12 @@ def resolve() -> dict:
     if not MODEL_RE.fullmatch(model):
         raise InputError("model is required ([A-Za-z0-9._:/@-], up to 128 chars)")
 
+    # Newer voice adapters (for example OpenAI Live) need the `live` extra.
+    extra = ""
+    if benchmark == "voice-v1":
+        pyproject = git_show(code_sha, "pyproject.toml") or ""
+        extra = "live" if re.search(r"^live\s*=", pyproject, re.M) else "voice"
+
     methodology = submission.get("methodology") or {}
     argv = ["tau2", "run"]
     if benchmark == "voice-v1":
@@ -311,6 +323,7 @@ def resolve() -> dict:
         "benchmark": benchmark,
         "domain": domain,
         "voice": benchmark == "voice-v1",
+        "extra": extra,
         "task_ids": task_ids,
         "argv": argv,
         "secrets": secrets,
@@ -385,7 +398,11 @@ def cmd_run() -> int:
     status = subprocess.run(argv, cwd=code_dir).returncode
 
     # Remove the output if any secret value ended up in it.
-    values = [os.environ[name].encode() for name in names if len(os.environ[name]) >= 8]
+    values = [
+        os.environ[name].encode()
+        for name in names
+        if len(os.environ[name]) >= 8 and not name.endswith(NOT_SCANNED_SUFFIXES)
+    ]
     leaked = []
     for path in sorted(p for p in out_dir.rglob("*") if p.is_file()):
         data = path.read_bytes()
