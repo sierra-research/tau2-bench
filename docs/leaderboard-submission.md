@@ -872,6 +872,54 @@ and every key the workflow uses should have a low spending cap.
    the workflow. A URL secret must point at the `provider_host` of the run, or
    the egress block refuses the connection.
 
+### Upload trajectories with the workflow
+
+The [Upload submission trajectories to S3](../.github/workflows/upload-trajectories.yml)
+workflow copies an approved submission's trajectories from the submitter's
+storage to `s3://sierra-tau-bench-public/submissions/<name>/trajectories/`. It
+is the only place that uses the AWS keys. Start it from the Actions tab (or
+`gh workflow run upload-trajectories.yml -f ...`); each run waits for a
+required reviewer on the `trajectory-upload` environment.
+
+| Input | Value |
+|---|---|
+| `submission_name` | Submission folder name, e.g. `fullplex-1_resia_2026-11-18` |
+| `source` | `gs://<bucket>/<prefix>` (public), `hf://datasets/<org>/<name>[/path]` (public), or an `https://` URL to a `.tar.gz`, `.tgz` or `.zip`. Inputs show in the public run log, so do not pass a URL that has a token in it |
+| `source_subdir` | Folder in the source that becomes `trajectories/` (default `trajectories`; `.` for the source root, e.g. a 2.0 matrix root) |
+| `checksums_file` | Optional `sha256sum` file in the source, e.g. `SHA256SUMS`; paths in it are relative to its own folder |
+| `layout` | `auto` (default): `matrix` when `benchmark-frame.json` is present, else `as-is`. `matrix` maps `<language>-<domain>/` cells to `<language>/<domain>/` |
+| `dry_run` | Default `true`: run every check and print the plan without writing to S3 |
+
+The run fails, naming the file and the reason, when any of these is true:
+
+- a file does not match `checksums_file`, or a file is missing from it or not listed in it;
+- the source has a symlink, hard link, device file or a path outside the folder;
+- a file type is not `.json`, `.jsonl`, `.wav`, `.mp3`, `.flac`, `.ogg`, `.opus`,
+  `*_labels.txt` (tau2's audio label tracks), a top-level `README.md` or the checksums file
+  (remove `task.log` files from `--verbose-logs` runs before uploading);
+- a top-level entry is empty or is not a domain folder or per-domain JSON file;
+- gitleaks or the key-shape scan (`sk-`, `AKIA`, `ASIA`, `xi-api-key`, `Bearer`,
+  private keys) finds a possible secret (values are redacted);
+- the destination prefix already has objects (the workflow never overwrites).
+
+Run it with `dry_run: true` first, then again with `dry_run: false`. Examples:
+
+```bash
+gh workflow run upload-trajectories.yml \
+  -f submission_name=fullplex-1_resia_2026-11-18 \
+  -f source=gs://resia-tau2-voice-trajectories/fullplex-1_resia_2026-11-18 \
+  -f checksums_file=SHA256SUMS -f dry_run=true
+
+gh workflow run upload-trajectories.yml \
+  -f submission_name=<name> \
+  -f source=hf://datasets/smallestai/tau-voice-hydra-1.1-2026-11-23 -f dry_run=true
+```
+
+The job summary lists the source, destination, file count, total size and the
+checks that passed. The workflow uploads trajectories only: for a 2.0 package,
+still set `trajectories` in `benchmark-metadata.json` and upload the package
+files as `review_submission.py --upload` does.
+
 ## Questions?
 
 If you have questions about submitting results, please:
