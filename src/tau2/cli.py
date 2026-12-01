@@ -280,6 +280,7 @@ def add_run_args(parser):
             "avartha_pipecat",
             "phonic",
             "apriel",
+            "smallest",
             "livekit",
             "launa",
         ],
