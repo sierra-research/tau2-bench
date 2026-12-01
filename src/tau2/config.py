@@ -1,3 +1,5 @@
+import os
+
 # =============================================================================
 # SIMULATION DEFAULTS (overridable via CLI)
 # =============================================================================
@@ -259,6 +261,12 @@ DEFAULT_AVARTHA_TOOL_REGISTRATION_TIMEOUT_SECONDS = 20.0
 DEFAULT_AVARTHA_BOOT_ATTEMPTS = 3
 
 # =============================================================================
+# APRIEL PROVIDER
+# =============================================================================
+DEFAULT_APRIEL_MODEL = "Apriel-Voice-27B-Preview"
+DEFAULT_APRIEL_WEBSOCKET_MAX_SIZE_BYTES = 16 * 1024 * 1024
+
+# =============================================================================
 # SMALLEST (Smallest AI Hydra speech-to-speech server; endpoint via SMALLEST_WS_URL)
 # =============================================================================
 DEFAULT_SMALLEST_MODEL = (
@@ -286,9 +294,20 @@ DEFAULT_AUDIO_NATIVE_MODELS = {
     "qwen": DEFAULT_QWEN_MODEL,
     "avartha_pipecat": DEFAULT_AVARTHA_MODEL,
     "phonic": DEFAULT_PHONIC_MODEL,
+    "apriel": DEFAULT_APRIEL_MODEL,
     "smallest": DEFAULT_SMALLEST_MODEL,
     "livekit": "dummy",
 }
+
+
+def resolve_audio_native_model(provider: str, model: str | None = None) -> str:
+    """Resolve a requested model at run construction, after dotenv is loaded."""
+    if model is not None:
+        return model
+    if provider == "apriel":
+        return os.environ.get("APRIEL_MODEL_NAME") or DEFAULT_APRIEL_MODEL
+    return DEFAULT_AUDIO_NATIVE_MODELS[provider]
+
 
 DEFAULT_AUDIO_NATIVE_REASONING_EFFORT: dict[str, str | None] = {
     "launa": None,
@@ -300,6 +319,7 @@ DEFAULT_AUDIO_NATIVE_REASONING_EFFORT: dict[str, str | None] = {
     "qwen": None,
     "avartha_pipecat": None,
     "phonic": "high",  # intelligence level; low/medium/minimal map to standard
+    "apriel": None,
     "smallest": None,  # not supported by this provider
     "livekit": None,
 }
@@ -314,6 +334,7 @@ AUDIO_NATIVE_PROVIDER_TYPES = {
     "qwen": "audio_native",
     "avartha_pipecat": "cascaded",
     "phonic": "audio_native",
+    "apriel": "audio_native",
     "smallest": "audio_native",
     "livekit": "cascaded",
 }

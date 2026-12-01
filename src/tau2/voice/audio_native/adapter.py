@@ -16,11 +16,11 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, List, Optional, Tupl
 from loguru import logger
 
 from tau2.config import (
-    DEFAULT_AUDIO_NATIVE_MODELS,
     DEFAULT_AUDIO_NATIVE_REASONING_EFFORT,
     DEFAULT_AUDIO_NATIVE_VOIP_PACKET_INTERVAL_MS,
     DEFAULT_SEND_AUDIO_INSTANT,
     TELEPHONY_ULAW_SILENCE,
+    resolve_audio_native_model,
 )
 from tau2.data_model.audio import TELEPHONY_AUDIO_FORMAT, AudioFormat
 from tau2.data_model.usage import UsageRecord
@@ -437,7 +437,7 @@ def create_adapter(
 
     Args:
         provider: Provider identifier (openai, gemini, xai, nova, qwen,
-            avartha_pipecat, phonic, smallest, livekit).
+            avartha_pipecat, phonic, apriel, smallest, livekit).
         tick_duration_ms: Duration of each tick in milliseconds.
         send_audio_instant: If True, send audio in one call per tick.
         model: Model identifier. If None, uses the provider's default.
@@ -472,7 +472,7 @@ def create_adapter(
             config = cascaded_config or CascadedConfig()
             model = config.llm.model
         else:
-            model = DEFAULT_AUDIO_NATIVE_MODELS[provider]
+            model = resolve_audio_native_model(provider)
         logger.debug(
             f"No model provided, using default model for provider {provider}: {model}"
         )
@@ -597,6 +597,18 @@ def create_adapter(
             model=model,
             reasoning_effort=reasoning_effort,
             language=language,
+        )
+    elif provider == "apriel":
+        from tau2.voice.audio_native.apriel.discrete_time_adapter import (
+            DiscreteTimeAprielAdapter,
+        )
+
+        adapter = DiscreteTimeAprielAdapter(
+            tick_duration_ms=tick_duration_ms,
+            send_audio_instant=send_audio_instant,
+            model=model,
+            reasoning_effort=reasoning_effort,
+            audio_format=audio_format,
         )
     elif provider == "smallest":
         from tau2.voice.audio_native.smallest.discrete_time_adapter import (

@@ -3,7 +3,6 @@ import json
 
 from tau2.config import (
     DEFAULT_AGENT_IMPLEMENTATION,
-    DEFAULT_AUDIO_NATIVE_MODELS,
     DEFAULT_AUDIO_NATIVE_PROVIDER,
     DEFAULT_CHANNEL_EFFECTS_MODE,
     DEFAULT_ELICITATION_LLM_ARGS_USER,
@@ -38,6 +37,7 @@ from tau2.config import (
     DEFAULT_WAIT_TO_RESPOND_THRESHOLD_SELF_SECONDS,
     DEFAULT_YIELD_THRESHOLD_WHEN_INTERRUPTED_SECONDS,
     DEFAULT_YIELD_THRESHOLD_WHEN_INTERRUPTING_SECONDS,
+    resolve_audio_native_model,
 )
 from tau2.data_model.cascaded import CascadedConfigRequest
 from tau2.data_model.persona import PersonaConfig
@@ -279,6 +279,7 @@ def add_run_args(parser):
             "qwen",
             "avartha_pipecat",
             "phonic",
+            "apriel",
             "smallest",
             "livekit",
             "launa",
@@ -737,11 +738,9 @@ def main():
         audio_native_config = None
         if args.audio_native:
             # Resolve model based on provider if not specified
-            audio_native_model = args.audio_native_model
-            if audio_native_model is None:
-                audio_native_model = DEFAULT_AUDIO_NATIVE_MODELS[
-                    args.audio_native_provider
-                ]
+            audio_native_model = resolve_audio_native_model(
+                args.audio_native_provider, args.audio_native_model
+            )
 
             avartha_config = None
             if args.audio_native_provider == "avartha_pipecat":
