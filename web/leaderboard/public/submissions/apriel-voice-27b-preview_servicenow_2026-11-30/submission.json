@@ -1,0 +1,151 @@
+{
+  "model_name": "Apriel Voice 27B Preview",
+  "model_organization": "ServiceNow",
+  "submitting_organization": "ServiceNow",
+  "submission_date": "2026-11-30",
+  "submission_type": "custom",
+  "modality": "voice",
+  "contact_info": {
+    "name": "Hoang Nguyen",
+    "github": "nhhoang96"
+  },
+  "results": {
+    "retail": {
+      "pass_1": 81.28654970760235,
+      "pass_2": 71.34502923976609,
+      "pass_3": 64.03508771929825
+    },
+    "airline": {
+      "pass_1": 78.00000000000001,
+      "pass_2": 69.33333333333334,
+      "pass_3": 66.0
+    },
+    "telecom": {
+      "pass_1": 40.93567251461989,
+      "pass_2": 28.3625730994152,
+      "pass_3": 22.807017543859647
+    }
+  },
+  "is_new": true,
+  "trajectories_available": true,
+  "trajectory_files": {
+    "airline": "en-airline",
+    "retail": "en-retail",
+    "telecom": "en-telecom"
+  },
+  "references": [
+    {
+      "title": "Apriel provider and submitted results",
+      "url": "https://github.com/sierra-research/tau2-bench/pull/762",
+      "type": "github"
+    },
+    {
+      "title": "Original trial archive hashes and export mapping",
+      "url": "https://sierra-tau-bench-public.s3.us-west-2.amazonaws.com/submissions/apriel-voice-27b-preview_servicenow_2026-11-30/source-provenance.json",
+      "type": "documentation"
+    }
+  ],
+  "methodology": {
+    "tau2_bench_version": "2.0.0",
+    "user_simulator": "openai/gpt-5.5",
+    "notes": "Submitted Apriel-Voice-27B endpoint runs with an openai/gpt-5.5 xhigh customer simulator through the recorded local OpenAI-compatible proxy. Three independent author-labeled trials cover all 50 airline, 114 retail and 114 telecom tasks at regular speech complexity. For the combined viewer export, each archive-local trial index is namespaced as 0/1/2 using its author-labeled trial_1/trial_2/trial_3 folder. Simulation IDs, seeds, rewards, ticks, timestamps and canonical audio are preserved; original archive hashes and every call mapping are in source-provenance.json. No calls were rerun and no judges were rerun."
+  },
+  "voice_config": {
+    "provider": "apriel",
+    "model": "Apriel-Voice-27B",
+    "tick_duration_seconds": 0.2,
+    "max_steps_seconds": 1200.0,
+    "user_tts_provider": "elevenlabs/eleven_v3"
+  },
+  "reasoning_effort": "Provider default (not explicitly recorded)",
+  "interaction_metrics": {
+    "version": "1.0",
+    "config": {
+      "tick_duration_sec": 0.2,
+      "no_yield_window_sec": 2.0,
+      "backchannel_yield_window_sec": 1.0,
+      "vocal_tic_yield_window_sec": 1.0,
+      "non_directed_yield_window_sec": 1.0,
+      "vocal_tic_response_window_sec": 2.0,
+      "non_directed_response_window_sec": 2.0
+    },
+    "domains": {
+      "airline": {
+        "response_latency_mean": 1.430425055928411,
+        "yield_latency_mean": 1.177035490605428,
+        "response_rate": 0.958541815582559,
+        "yield_rate": 0.9054820415879017,
+        "agent_interruption_rate": 0.10078627591136526,
+        "selectivity_backchannel": 0.9504950495049505,
+        "selectivity_vocal_tic": 0.3481481481481481,
+        "selectivity_non_directed": 0.5185185185185186,
+        "counts": {
+          "n_simulations": 150,
+          "response_total": 1399,
+          "yield_total": 529,
+          "backchannel_total": 101,
+          "vocal_tic_total": 135,
+          "non_directed_total": 54,
+          "agent_interrupts_count": 141
+        }
+      },
+      "retail": {
+        "response_latency_mean": 1.5014241486068107,
+        "yield_latency_mean": 1.1747349823321556,
+        "response_rate": 0.9595959595959596,
+        "yield_rate": 0.907051282051282,
+        "agent_interruption_rate": 0.09774212715389186,
+        "selectivity_backchannel": 0.9606299212598425,
+        "selectivity_vocal_tic": 0.3413793103448276,
+        "selectivity_non_directed": 0.5033557046979866,
+        "counts": {
+          "n_simulations": 342,
+          "response_total": 3366,
+          "yield_total": 1248,
+          "backchannel_total": 254,
+          "vocal_tic_total": 290,
+          "non_directed_total": 149,
+          "agent_interrupts_count": 329
+        }
+      },
+      "telecom": {
+        "response_latency_mean": 1.4742651296829965,
+        "yield_latency_mean": 1.2020033388981637,
+        "response_rate": 0.9589608953986458,
+        "yield_rate": 0.9333125584294173,
+        "agent_interruption_rate": 0.07323476578692828,
+        "selectivity_backchannel": 0.9464285714285714,
+        "selectivity_vocal_tic": 0.415807560137457,
+        "selectivity_non_directed": 0.5110132158590308,
+        "counts": {
+          "n_simulations": 342,
+          "response_total": 7237,
+          "yield_total": 3209,
+          "backchannel_total": 112,
+          "vocal_tic_total": 582,
+          "non_directed_total": 227,
+          "agent_interrupts_count": 530
+        }
+      }
+    },
+    "overall": {
+      "response_latency_mean": 1.4687047780727394,
+      "yield_latency_mean": 1.1845912706119157,
+      "response_rate": 0.9590328901923882,
+      "yield_rate": 0.9152819606895336,
+      "agent_interruption_rate": 0.09058772295072846,
+      "selectivity_backchannel": 0.9525178473977881,
+      "selectivity_vocal_tic": 0.36844500621014425,
+      "selectivity_non_directed": 0.5109624796918454,
+      "counts": {
+        "agent_interrupts_count": 1000,
+        "backchannel_total": 467,
+        "n_simulations": 834,
+        "non_directed_total": 430,
+        "response_total": 12002,
+        "vocal_tic_total": 1007,
+        "yield_total": 4986
+      }
+    }
+  }
+}
