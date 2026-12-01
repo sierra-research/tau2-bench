@@ -878,8 +878,26 @@ The [Upload submission trajectories to S3](../.github/workflows/upload-trajector
 workflow copies an approved submission's trajectories from the submitter's
 storage to `s3://sierra-tau-bench-public/submissions/<name>/trajectories/`. It
 is the only place that uses the AWS keys. Start it from the Actions tab (or
-`gh workflow run upload-trajectories.yml -f ...`); each run waits for a
-required reviewer on the `trajectory-upload` environment.
+`gh workflow run upload-trajectories.yml -f ...`).
+
+The run has three jobs. Each one blocks network access with
+[harden-runner](https://github.com/step-security/harden-runner) except for the
+hosts it needs:
+
+| Job | What it does | Allowed hosts (besides GitHub's own Actions hosts) |
+|---|---|---|
+| `resolve` | Validates the inputs and works out the source host | `github.com` |
+| `download-and-check` | Downloads into a quarantine folder and runs every check below. Has no AWS keys and no environment. Hands the checked files to the next job as one tar file plus a `sha256sum` manifest (artifact kept 1 day) | `github.com`, `release-assets.githubusercontent.com` (gitleaks release), plus the source: `storage.googleapis.com` for `gs://`; `huggingface.co` and `us.aws.cdn.hf.co` for `hf://`; the URL's own host for `https://` |
+| `upload` | Waits for a required reviewer on the `trajectory-upload` environment. Checks the tar and manifest hashes from the previous job's outputs, unpacks, and checks every file against the manifest; only then gets the AWS keys, checks that the destination is empty, uploads (skipped on a dry run) and checks the uploaded keys and sizes | `github.com`, `sierra-tau-bench-public.s3.us-west-2.amazonaws.com`, `s3.us-west-2.amazonaws.com`, `sts.us-west-2.amazonaws.com`, `sts.amazonaws.com` |
+
+Approve the `upload` job only after reading the `download-and-check` summary.
+A dry run also needs the approval, because the empty-destination check uses the
+AWS keys. An `https://` source must not redirect to another host, and a
+Hugging Face dataset whose files are served from a CDN host other than
+`us.aws.cdn.hf.co` fails at download with a blocked connection; add the host
+to `SOURCE_ENDPOINTS` in
+[`upload_trajectories.py`](../.github/scripts/upload_trajectories.py) if that
+happens.
 
 One-time setup by a repo admin (Settings → Environments):
 
@@ -892,7 +910,8 @@ One-time setup by a repo admin (Settings → Environments):
 
 [Sync Submissions to S3](../.github/workflows/sync-submissions-s3.yml) uses the
 same environment, so the metadata sync after each push to `main` also waits
-for a reviewer to approve it. Because of the branch rule, start the upload
+for a reviewer to approve it. It blocks network access with the same S3 and
+STS allowlist as the `upload` job. Because of the branch rule, start the upload
 workflow from `main`.
 
 | Input | Value |
@@ -929,8 +948,8 @@ gh workflow run upload-trajectories.yml \
   -f source=hf://datasets/smallestai/tau-voice-hydra-1.1-2026-11-23 -f dry_run=true
 ```
 
-The job summary lists the source, destination, file count, total size and the
-checks that passed. The workflow uploads trajectories only: for a 2.0 package,
+The job summaries list the source host, the allowlist, the destination, the
+file count, the total size and the checks that passed. The workflow uploads trajectories only: for a 2.0 package,
 still set `trajectories` in `benchmark-metadata.json` and upload the package
 files as `review_submission.py --upload` does.
 
