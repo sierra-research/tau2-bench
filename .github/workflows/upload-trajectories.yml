@@ -1,0 +1,229 @@
+name: Upload submission trajectories to S3
+
+# Copies one leaderboard submission's trajectories from the submitter's storage
+# to s3://sierra-tau-bench-public/submissions/<name>/trajectories/ after safety
+# checks. Started by hand (or by the review session) after a maintainer approves
+# the submission. See docs/leaderboard-submission.md, "Upload trajectories with
+# the workflow".
+
+on:
+  workflow_dispatch:
+    inputs:
+      submission_name:
+        description: "Submission folder name, e.g. fullplex-1_resia_2026-11-18"
+        required: true
+        type: string
+      source:
+        description: "gs://bucket/prefix, hf://datasets/<org>/<name>[/path], or https:// URL to a .tar.gz, .tgz or .zip"
+        required: true
+        type: string
+      source_subdir:
+        description: "Folder inside the source that becomes trajectories/ (use . for the source root)"
+        required: false
+        default: trajectories
+        type: string
+      checksums_file:
+        description: "Optional sha256sum file inside the source, e.g. SHA256SUMS"
+        required: false
+        default: ""
+        type: string
+      layout:
+        description: "auto: 2.0 matrix if benchmark-frame.json is present, else as-is. matrix: <lang>-<domain>/ cells go to <lang>/<domain>/"
+        required: false
+        default: auto
+        type: choice
+        options:
+          - auto
+          - as-is
+          - matrix
+      dry_run:
+        description: "Run every check and print the plan, but do not write to S3"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upload-trajectories-${{ inputs.submission_name }}
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    runs-on: ubuntu-24.04
+    environment: trajectory-upload
+    timeout-minutes: 240
+    env:
+      SUBMISSION_NAME: ${{ inputs.submission_name }}
+      SOURCE: ${{ inputs.source }}
+      SOURCE_SUBDIR: ${{ inputs.source_subdir }}
+      CHECKSUMS_FILE: ${{ inputs.checksums_file }}
+      LAYOUT: ${{ inputs.layout }}
+      DRY_RUN: ${{ inputs.dry_run }}
+      SCRIPT: .github/scripts/upload_trajectories.py
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate inputs
+        id: validate
+        run: |
+          set -euo pipefail
+          python3 -I "$SCRIPT" validate \
+            --name "$SUBMISSION_NAME" \
+            --source "$SOURCE" \
+            --subdir "$SOURCE_SUBDIR" \
+            --checksums-file "$CHECKSUMS_FILE" \
+            --layout "$LAYOUT" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Create quarantine directory
+        run: |
+          set -euo pipefail
+          # A fresh directory that only ever holds downloaded data. Nothing in it
+          # is executed, sourced or imported.
+          mkdir "$RUNNER_TEMP/quarantine" "$RUNNER_TEMP/work" "$RUNNER_TEMP/bin"
+          df -h "$RUNNER_TEMP"
+
+      - name: Install gitleaks (checksum verified)
+        working-directory: ${{ runner.temp }}/work
+        run: |
+          set -euo pipefail
+          tarball="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL --proto '=https' --proto-redir '=https' -o "$tarball" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${tarball}"
+          echo "${GITLEAKS_SHA256}  ${tarball}" | sha256sum --check --strict
+          tar -xzf "$tarball" -C "$RUNNER_TEMP/bin" gitleaks
+          rm -f "$tarball"
+          "$RUNNER_TEMP/bin/gitleaks" version
+
+      - name: Download source into quarantine
+        env:
+          VALID_SUBDIR: ${{ steps.validate.outputs.subdir }}
+          VALID_CHECKSUMS: ${{ steps.validate.outputs.checksums_file }}
+        run: |
+          set -euo pipefail
+          python3 -I "$SCRIPT" fetch \
+            --source "$SOURCE" \
+            --dest "$RUNNER_TEMP/quarantine" \
+            --work "$RUNNER_TEMP/work" \
+            --subdir "$VALID_SUBDIR" \
+            --checksums-file "$VALID_CHECKSUMS"
+
+      - name: Check contents
+        id: check
+        env:
+          VALID_SUBDIR: ${{ steps.validate.outputs.subdir }}
+          VALID_CHECKSUMS: ${{ steps.validate.outputs.checksums_file }}
+        run: |
+          set -euo pipefail
+          python3 -I "$SCRIPT" check \
+            --root "$RUNNER_TEMP/quarantine" \
+            --subdir "$VALID_SUBDIR" \
+            --checksums-file "$VALID_CHECKSUMS" \
+            --gitleaks "$RUNNER_TEMP/bin/gitleaks" \
+            --report "$RUNNER_TEMP/report.json"
+
+      - name: Stage upload folder
+        id: stage
+        env:
+          VALID_SUBDIR: ${{ steps.validate.outputs.subdir }}
+          VALID_LAYOUT: ${{ steps.validate.outputs.layout }}
+        run: |
+          set -euo pipefail
+          python3 -I "$SCRIPT" stage \
+            --root "$RUNNER_TEMP/quarantine" \
+            --subdir "$VALID_SUBDIR" \
+            --layout "$VALID_LAYOUT" \
+            --out "$RUNNER_TEMP/staged" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-west-2
+
+      - name: Check destination prefix is empty
+        id: dest_empty
+        env:
+          BUCKET: ${{ steps.validate.outputs.bucket }}
+          PREFIX: ${{ steps.validate.outputs.dest_prefix }}
+        run: |
+          set -euo pipefail
+          # The ls must succeed; an access error is not "empty".
+          # shellcheck disable=SC2016 # the backticks are JMESPath, not shell
+          count="$(aws s3api list-objects-v2 --bucket "$BUCKET" --prefix "$PREFIX" \
+            --page-size 1 --max-items 1 --query 'length(Contents || `[]`)' --output text)"
+          if [ "$count" != "0" ]; then
+            echo "::error::s3://$BUCKET/$PREFIX already has objects; this workflow never overwrites"
+            aws s3 ls "s3://$BUCKET/$PREFIX" | head -20
+            exit 1
+          fi
+          echo "s3://$BUCKET/$PREFIX is empty"
+
+      - name: Planned upload
+        env:
+          DEST: ${{ steps.validate.outputs.dest }}
+          UPLOAD_DIR: ${{ steps.stage.outputs.upload_dir }}
+          STAGED_LAYOUT: ${{ steps.stage.outputs.layout }}
+        run: |
+          set -euo pipefail
+          echo "Planned ($STAGED_LAYOUT layout): aws s3 cp --recursive $UPLOAD_DIR/ $DEST"
+          echo "Files: $(find "$UPLOAD_DIR" -type f | wc -l), bytes: $(du -sb --apparent-size "$UPLOAD_DIR" | cut -f1)"
+          echo "Top-level entries:"
+          find "$UPLOAD_DIR" -mindepth 1 -maxdepth 1 -printf '  %f\n' | sort
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run: not writing to S3."
+          fi
+
+      - name: Upload to S3
+        if: ${{ !inputs.dry_run }}
+        env:
+          DEST: ${{ steps.validate.outputs.dest }}
+          UPLOAD_DIR: ${{ steps.stage.outputs.upload_dir }}
+        run: |
+          set -euo pipefail
+          aws s3 cp --recursive --no-follow-symlinks --only-show-errors --no-progress \
+            "$UPLOAD_DIR/" "$DEST"
+
+      - name: Verify upload
+        id: verify
+        if: ${{ !inputs.dry_run }}
+        env:
+          BUCKET: ${{ steps.validate.outputs.bucket }}
+          PREFIX: ${{ steps.validate.outputs.dest_prefix }}
+          UPLOAD_DIR: ${{ steps.stage.outputs.upload_dir }}
+        run: |
+          set -euo pipefail
+          aws s3api list-objects-v2 --bucket "$BUCKET" --prefix "$PREFIX" \
+            --output json > "$RUNNER_TEMP/listing.json"
+          python3 -I "$SCRIPT" verify-upload \
+            --local "$UPLOAD_DIR" \
+            --listing "$RUNNER_TEMP/listing.json" \
+            --prefix "$PREFIX"
+
+      - name: Job summary
+        if: ${{ always() }}
+        env:
+          DEST: ${{ steps.validate.outputs.dest }}
+          OUTCOME: ${{ job.status }}
+          DEST_EMPTY: ${{ steps.dest_empty.outcome }}
+          VERIFIED: ${{ steps.verify.outcome }}
+          STAGED_LAYOUT: ${{ steps.stage.outputs.layout }}
+        run: |
+          python3 -I "$SCRIPT" summary \
+            --report "$RUNNER_TEMP/report.json" \
+            --source "$SOURCE" \
+            --subdir "$SOURCE_SUBDIR" \
+            --layout "${STAGED_LAYOUT:-$LAYOUT}" \
+            --dest "${DEST:-not computed}" \
+            --dry-run "$DRY_RUN" \
+            --outcome "$OUTCOME" \
+            --dest-empty "$DEST_EMPTY" \
+            --verified "$VERIFIED" \
+            --output "$GITHUB_STEP_SUMMARY"
