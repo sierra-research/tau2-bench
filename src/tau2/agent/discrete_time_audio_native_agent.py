@@ -94,6 +94,7 @@ AudioNativeProvider = Literal[
     "qwen",
     "avartha_pipecat",
     "phonic",
+    "smallest",
     "livekit",
     "resia_fullplex",
 ]
@@ -352,6 +353,9 @@ class DiscreteTimeAudioNativeAgent(FullDuplexAgent[DiscreteTimeAgentState]):
             self.vad_config = None
         elif provider == "resia_fullplex":
             # Resia Fullplex does its own turn-taking.
+            self.vad_config = None
+        elif provider == "smallest":
+            # Hydra does its own turn detection.
             self.vad_config = None
         elif provider == "livekit":
             from tau2.voice.audio_native.livekit.discrete_time_adapter import (
