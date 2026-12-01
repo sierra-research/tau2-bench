@@ -30,6 +30,7 @@ import threading
 import time
 import uuid
 from collections import deque
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +53,19 @@ DEFAULT_ATOMS_MODEL = "electron-2.0"
 _BOT_READY_TIMEOUT_S = 90.0
 _BOT_EXIT_TIMEOUT_S = 10.0
 _VOIP_CHUNK_BYTES = 160  # 20 ms of 8 kHz mu-law
+
+
+@dataclass
+class AtomsEvent:
+    """One event from the bot, recorded on its tick.
+
+    ``type`` is the event's name, which ``TickResult.has_provider_activity``
+    reads; a ``media`` event keeps no payload.
+    """
+
+    type: str
+    data: dict = field(default_factory=dict)
+
 
 # Bots start one at a time, ATOMS_TAU_START_SPACING_S apart, across tau2's
 # worker threads: each one opens its LLM, STT and TTS sessions at once.
@@ -485,9 +499,15 @@ class DiscreteTimeAtomsAdapter(DiscreteTimeAdapter):
             return  # nothing to play, or the tail is buffered anyway
         hold = min(available, self._end_hold_bytes)
         data, item_id = result.agent_audio_chunks.pop()
-        while len(data) < hold:
-            previous, item_id = result.agent_audio_chunks.pop()
+        # Only this utterance's own bytes are held, never an earlier one's.
+        while (
+            len(data) < hold
+            and result.agent_audio_chunks
+            and result.agent_audio_chunks[-1][1] == item_id
+        ):
+            previous, _ = result.agent_audio_chunks.pop()
             data = previous + data
+        hold = min(hold, len(data))
         if len(data) > hold:
             result.agent_audio_chunks.append((data[:-hold], item_id))
         self._held_end = [(data[-hold:], item_id)]
@@ -509,6 +529,9 @@ class DiscreteTimeAtomsAdapter(DiscreteTimeAdapter):
 
     def _process_event(self, result: TickResult, event: dict) -> None:
         kind = event.get("event")
+        result.events.append(
+            AtomsEvent(kind or "unknown", {} if kind == "media" else event)
+        )
         if kind == "media":
             audio = base64.b64decode(event["media"]["payload"])
             if audio:
@@ -517,7 +540,6 @@ class DiscreteTimeAtomsAdapter(DiscreteTimeAdapter):
                 transcript.add_audio(len(audio))
                 result.agent_audio_chunks.append((audio, self._utterance_id))
             return
-        result.events.append(event)
         if kind == "atoms_word":
             self._transcript().add_word(event.get("text", ""))
         elif kind == "atoms_speech_end":
