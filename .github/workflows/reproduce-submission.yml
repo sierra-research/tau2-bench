@@ -1,0 +1,183 @@
+name: Reproduce Submission
+
+# Reruns a sample of a leaderboard submission's tasks with Sierra's API keys
+# and compares the rewards with the submitted ones. It runs submitter code, so
+# the `reproduce` job waits for approval in the `reproduce-submission`
+# environment. See docs/leaderboard-submission.md#reproduce-a-sample.
+
+on:
+  workflow_dispatch:
+    inputs:
+      submission:
+        description: "PR number (123, or 123:<directory> if the PR adds several), or a directory under web/leaderboard/public/submissions/"
+        required: true
+        type: string
+      benchmark:
+        description: "Benchmark of the submission"
+        required: true
+        type: choice
+        options:
+          - voice-v1
+          - text
+      domain:
+        description: "Domain to sample"
+        required: true
+        type: choice
+        options:
+          - airline
+          - retail
+          - telecom
+      task_ids:
+        description: "Task IDs to run, separated by spaces or commas (at most 30)"
+        required: true
+        type: string
+      agent:
+        description: "voice-v1: --audio-native-provider (default: the submission's voice_config.provider). text: --agent (default: llm_agent)"
+        required: false
+        type: string
+      model:
+        description: "voice-v1: --audio-native-model (default: the submission's voice_config.model). text: --agent-llm (required)"
+        required: false
+        type: string
+      agent_llm_args:
+        description: "text only: JSON object for --agent-llm-args"
+        required: false
+        type: string
+      secrets:
+        description: "Names of extra provider secrets the agent needs, from the allowlist in .github/scripts/reproduce_submission.py. Never values."
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      plan: ${{ steps.resolve.outputs.plan }}
+      code_sha: ${{ steps.resolve.outputs.code_sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Validate inputs and pin the commit
+        id: resolve
+        env:
+          INPUT_SUBMISSION: ${{ inputs.submission }}
+          INPUT_BENCHMARK: ${{ inputs.benchmark }}
+          INPUT_DOMAIN: ${{ inputs.domain }}
+          INPUT_TASK_IDS: ${{ inputs.task_ids }}
+          INPUT_AGENT: ${{ inputs.agent }}
+          INPUT_MODEL: ${{ inputs.model }}
+          INPUT_AGENT_LLM_ARGS: ${{ inputs.agent_llm_args }}
+          INPUT_SECRETS: ${{ inputs.secrets }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: python3 .github/scripts/reproduce_submission.py resolve
+
+  reproduce:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    environment: reproduce-submission
+    env:
+      PLAN: ${{ needs.resolve.outputs.plan }}
+      CODE_DIR: ${{ github.workspace }}/code
+      OUT_DIR: ${{ github.workspace }}/out
+      UV_FROZEN: "1"
+    steps:
+      - name: Checkout workflow scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: trusted
+          persist-credentials: false
+
+      - name: Checkout the code to run
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.code_sha }}
+          path: code
+          persist-credentials: false
+
+      - name: Install system audio libraries
+        if: fromJSON(needs.resolve.outputs.plan).voice
+        run: sudo apt-get update && sudo apt-get install -y portaudio19-dev ffmpeg
+
+      # No cache: the run executes submitter code, which must not write a
+      # cache that other workflows restore.
+      - name: Setup uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+          enable-cache: false
+
+      - name: Install dependencies
+        working-directory: code
+        env:
+          EXTRA: ${{ fromJSON(needs.resolve.outputs.plan).voice && 'voice' || '' }}
+        run: uv sync ${EXTRA:+--extra "$EXTRA"}
+
+      # The only step with secrets. Unrequested allowlisted secrets resolve to
+      # empty strings. Keep this list equal to ALLOWED_EXTRA_SECRETS.
+      - name: Run tasks
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ELEVENLABS_API_KEY: ${{ fromJSON(needs.resolve.outputs.plan).voice && secrets.ELEVENLABS_API_KEY || '' }}
+          ANTHROPIC_API_KEY: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'ANTHROPIC_API_KEY') && secrets.ANTHROPIC_API_KEY || '' }}
+          GEMINI_API_KEY: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'GEMINI_API_KEY') && secrets.GEMINI_API_KEY || '' }}
+          XAI_API_KEY: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'XAI_API_KEY') && secrets.XAI_API_KEY || '' }}
+          DASHSCOPE_API_KEY: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'DASHSCOPE_API_KEY') && secrets.DASHSCOPE_API_KEY || '' }}
+          PHONIC_API_KEY: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'PHONIC_API_KEY') && secrets.PHONIC_API_KEY || '' }}
+          AVARTHA_API_KEY: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'AVARTHA_API_KEY') && secrets.AVARTHA_API_KEY || '' }}
+          APRIEL_REALTIME_API_KEY: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'APRIEL_REALTIME_API_KEY') && secrets.APRIEL_REALTIME_API_KEY || '' }}
+          APRIEL_REALTIME_BASE_URL: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'APRIEL_REALTIME_BASE_URL') && secrets.APRIEL_REALTIME_BASE_URL || '' }}
+          APRIEL_CLOUD_AUTH_TOKEN: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'APRIEL_CLOUD_AUTH_TOKEN') && secrets.APRIEL_CLOUD_AUTH_TOKEN || '' }}
+          PINE_API_KEY: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'PINE_API_KEY') && secrets.PINE_API_KEY || '' }}
+          PINE_REALTIME_BASE_URL: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'PINE_REALTIME_BASE_URL') && secrets.PINE_REALTIME_BASE_URL || '' }}
+          SMALLEST_API_KEY: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'SMALLEST_API_KEY') && secrets.SMALLEST_API_KEY || '' }}
+          SMALLEST_WS_URL: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'SMALLEST_WS_URL') && secrets.SMALLEST_WS_URL || '' }}
+          LAUNA_API_KEY: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'LAUNA_API_KEY') && secrets.LAUNA_API_KEY || '' }}
+          LAUNA_WS_URL: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'LAUNA_WS_URL') && secrets.LAUNA_WS_URL || '' }}
+          OPENROUTER_API_KEY: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'OPENROUTER_API_KEY') && secrets.OPENROUTER_API_KEY || '' }}
+        run: python3 trusted/.github/scripts/reproduce_submission.py run
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reproduce-results
+          path: out
+          retention-days: 7
+          if-no-files-found: warn
+
+  # Separate job so the summary comes from a clean runner, not one that ran
+  # submitter code. No secrets.
+  report:
+    needs: [resolve, reproduce]
+    if: always() && needs.resolve.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PLAN: ${{ needs.resolve.outputs.plan }}
+      OUT_DIR: ${{ github.workspace }}/out
+      RUN_RESULT: ${{ needs.reproduce.result }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download results
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reproduce-results
+          path: out
+
+      - name: Write summary
+        run: python3 .github/scripts/reproduce_submission.py report

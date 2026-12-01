@@ -788,6 +788,72 @@ See `web/leaderboard/public/submissions/A_EXAMPLE_voice-model_example-org_2026-0
 - [ ] `interaction_metrics` recomputed from the submitted trajectories (done automatically by `review_submission.py`; submitter-provided values must not be trusted)
 - [ ] No duplicate submissions
 
+### Reproduce a sample
+
+The **Reproduce Submission** workflow
+(`.github/workflows/reproduce-submission.yml`) reruns up to 30 tasks of a
+voice-v1 or 1.x text submission with Sierra's API keys. It compares the rewards
+with the submitted ones task by task. An agent or a maintainer dispatches it,
+and a human approves each run.
+
+```bash
+gh workflow run reproduce-submission.yml -f submission=123 -f benchmark=voice-v1 \
+  -f domain=airline -f task_ids="0 3 7 12" -f secrets=GEMINI_API_KEY
+```
+
+| Input | Meaning |
+|---|---|
+| `submission` | PR number (`123`, or `123:<directory>` when the PR adds several submissions), or a directory under `web/leaderboard/public/submissions/` |
+| `benchmark` | `voice-v1` or `text` (1.x) |
+| `domain` | `airline`, `retail` or `telecom` |
+| `task_ids` | Task IDs separated by spaces or commas, at most 30 |
+| `agent` | voice-v1: `--audio-native-provider` (default: the submission's `voice_config.provider`). text: `--agent` (default: `llm_agent`) |
+| `model` | voice-v1: `--audio-native-model` (default: `voice_config.model`). text: `--agent-llm` (required) |
+| `agent_llm_args` | text only: JSON object for `--agent-llm-args` |
+| `secrets` | Names of extra provider secrets the agent needs (see below). Never values |
+
+The code that runs is the PR head, or the dispatch ref for a merged voice
+submission. 1.x text runs use the `v1.0.1` tag unless the PR changes files
+outside the submissions directory. Text runs use the user simulator from
+`methodology.user_simulator`. Voice-v1 runs use the released voice-v1 settings.
+voice-v1 does not accept task samples, so the workflow runs `--benchmark none
+--language en`. That run replaces 50 retail and 50 telecom tasks with the
+English pack's reviewed versions, so the workflow refuses those IDs (listed in
+`data/tau2/multilingual/en/<domain>_tasks_en.json`).
+
+The `resolve` job checks the inputs and pins the commit. Its job summary shows
+the PR head SHA, the commit that will run, the command and the secrets it will
+get. The `reproduce` job then waits for approval. The `report` job writes the
+reward for each task and, when the submission's trajectories are on the public
+S3 bucket, a table of submitted and reproduced rewards with the pass rate on the
+sample. A 20-task sample gives roughly ±15 points of noise. Results and
+trajectories are kept as the `reproduce-results` artifact for 7 days.
+
+**Approving a run.** The run executes submitter code with our API keys. Before
+you approve, read the PR diff at the SHA shown in the `resolve` summary.
+Approval is the only thing that stops a malicious adapter from using the keys.
+The workflow scans the output for secret values and deletes it if it finds one.
+This scan catches accidental leaks, not deliberate exfiltration.
+
+**Setup (repository admin).**
+
+1. Create the `reproduce-submission` environment with at least one required
+   reviewer and, under deployment branches, only `main`.
+2. Make `OPENAI_API_KEY` (user simulator and judges) and `ELEVENLABS_API_KEY`
+   (voice user simulator) available as repository or environment secrets.
+3. Add only the provider secrets you need, as secrets of the
+   `reproduce-submission` environment so that no other workflow can read them,
+   under these names:
+   `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`, `DASHSCOPE_API_KEY`,
+   `PHONIC_API_KEY`, `AVARTHA_API_KEY`, `APRIEL_REALTIME_API_KEY`,
+   `APRIEL_REALTIME_BASE_URL`, `APRIEL_CLOUD_AUTH_TOKEN`, `PINE_API_KEY`,
+   `PINE_REALTIME_BASE_URL`, `SMALLEST_API_KEY`, `SMALLEST_WS_URL`,
+   `LAUNA_API_KEY`, `LAUNA_WS_URL`, `OPENROUTER_API_KEY`. Each one reaches the
+   agent as the environment variable of the same name, only when a run names
+   it. To allow a new name, add it to `ALLOWED_EXTRA_SECRETS` in
+   `.github/scripts/reproduce_submission.py` and to the `Run tasks` step env in
+   the workflow.
+
 ## Questions?
 
 If you have questions about submitting results, please:
