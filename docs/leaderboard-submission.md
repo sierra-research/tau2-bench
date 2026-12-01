@@ -881,6 +881,20 @@ is the only place that uses the AWS keys. Start it from the Actions tab (or
 `gh workflow run upload-trajectories.yml -f ...`); each run waits for a
 required reviewer on the `trajectory-upload` environment.
 
+One-time setup by a repo admin (Settings → Environments):
+
+1. Create the `trajectory-upload` environment.
+2. Add the required reviewers `soham-sierra` and `zyteka`.
+3. Set deployment branches to `main` only.
+4. Add the environment secrets `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`,
+   then delete the repository-level secrets with the same names, so no other
+   workflow can read the keys.
+
+[Sync Submissions to S3](../.github/workflows/sync-submissions-s3.yml) uses the
+same environment, so the metadata sync after each push to `main` also waits
+for a reviewer to approve it. Because of the branch rule, start the upload
+workflow from `main`.
+
 | Input | Value |
 |---|---|
 | `submission_name` | Submission folder name, e.g. `fullplex-1_resia_2026-11-18` |

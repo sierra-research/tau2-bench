@@ -8,9 +8,15 @@ on:
       - 'web/leaderboard/public/submissions/**'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   sync:
     runs-on: ubuntu-latest
+    # The AWS keys live only in this environment, so each sync waits for a
+    # required reviewer (see docs/leaderboard-submission.md).
+    environment: trajectory-upload
     steps:
       - name: Checkout
         uses: actions/checkout@v4
