@@ -1,9 +1,12 @@
 name: Reproduce Submission
 
 # Reruns a sample of a leaderboard submission's tasks with Sierra's API keys
-# and compares the rewards with the submitted ones. It runs submitter code, so
-# the `reproduce` job waits for approval in the `reproduce-submission`
-# environment. See docs/leaderboard-submission.md#reproduce-a-sample.
+# and compares the rewards with the submitted ones. The `install` and
+# `reproduce` jobs run submitter code, so each waits for approval in the
+# `reproduce-submission` environment. Each job blocks network egress except to
+# the hosts it needs. harden-runner sets one policy per job, which is why
+# installing (PyPI, apt) and running (provider APIs, with secrets) are separate
+# jobs. See docs/leaderboard-submission.md#reproduce-a-sample.
 
 on:
   workflow_dispatch:
@@ -47,13 +50,17 @@ on:
         description: "Names of extra provider secrets the agent needs, from the allowlist in .github/scripts/reproduce_submission.py. Never values."
         required: false
         type: string
+      provider_host:
+        description: "Hostname the agent connects to, allowed through the egress block (default: the provider's known host, e.g. api.resia.ai for resia_fullplex). Hostname only."
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   resolve:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       plan: ${{ steps.resolve.outputs.plan }}
@@ -77,25 +84,40 @@ jobs:
           INPUT_MODEL: ${{ inputs.model }}
           INPUT_AGENT_LLM_ARGS: ${{ inputs.agent_llm_args }}
           INPUT_SECRETS: ${{ inputs.secrets }}
+          INPUT_PROVIDER_HOST: ${{ inputs.provider_host }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: python3 .github/scripts/reproduce_submission.py resolve
 
-  reproduce:
-    needs: resolve
-    runs-on: ubuntu-latest
-    timeout-minutes: 240
-    environment: reproduce-submission
-    env:
-      PLAN: ${{ needs.resolve.outputs.plan }}
-      CODE_DIR: ${{ github.workspace }}/code
-      OUT_DIR: ${{ github.workspace }}/out
-      UV_FROZEN: "1"
-    steps:
-      - name: Checkout workflow scripts
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The reproduce job has no route to github.com, so it gets the trusted
+      # script from here instead of a checkout.
+      - name: Upload workflow script
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: trusted
-          persist-credentials: false
+          name: reproduce-script
+          path: .github/scripts/reproduce_submission.py
+          retention-days: 1
+
+  # Builds the venv with network access to package hosts and no secrets. The
+  # system Python keeps the venv valid at the same path in the next job.
+  install:
+    needs: resolve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: reproduce-submission
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            pypi.org:443
+            files.pythonhosted.org:443
+            releases.astral.sh:443
+            azure.archive.ubuntu.com:80
+            azure.archive.ubuntu.com:443
+            esm.ubuntu.com:443
+            packages.microsoft.com:443
 
       - name: Checkout the code to run
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -104,28 +126,91 @@ jobs:
           path: code
           persist-credentials: false
 
-      - name: Install system audio libraries
+      - name: Install PortAudio
         if: fromJSON(needs.resolve.outputs.plan).voice
-        run: sudo apt-get update && sudo apt-get install -y portaudio19-dev ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y portaudio19-dev
 
-      # No cache: the run executes submitter code, which must not write a
-      # cache that other workflows restore.
+      # No cache: submitter code must not write a cache other workflows restore.
       - name: Setup uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          python-version: "3.12"
           enable-cache: false
 
       - name: Install dependencies
         working-directory: code
         env:
           EXTRA: ${{ fromJSON(needs.resolve.outputs.plan).extra }}
-        run: uv sync ${EXTRA:+--extra "$EXTRA"}
+          UV_FROZEN: "1"
+          UV_PYTHON_DOWNLOADS: never
+        run: uv sync --python /usr/bin/python3.12 ${EXTRA:+--extra "$EXTRA"}
+
+      # The reproduce job cannot apt-get, so bundle the shared libraries
+      # PyAudio loads, minus the ones every runner has.
+      - name: Bundle the venv
+        env:
+          VOICE: ${{ fromJSON(needs.resolve.outputs.plan).voice }}
+        run: |
+          mkdir syslib
+          if [ "$VOICE" = "true" ]; then
+            so=$(find code/.venv -name '_portaudio*.so' | head -n 1)
+            ldd "$so" | awk '/=> \//{print $3}' \
+              | grep -vE '/(libc|libm|libpthread|libdl|librt|ld-linux)[.-]' \
+              | xargs -r -I{} cp -L {} syslib/
+          fi
+          tar -czf bundle.tgz code syslib
+
+      - name: Upload the bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reproduce-bundle
+          path: bundle.tgz
+          retention-days: 1
+          compression-level: 0
+
+  # Runs the tasks with secrets. Egress is limited to the OpenAI user
+  # simulator, ElevenLabs voices and the provider host shown in the resolve
+  # summary. Artifact hosts are allowed by harden-runner itself.
+  reproduce:
+    needs: [resolve, install]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    environment: reproduce-submission
+    env:
+      PLAN: ${{ needs.resolve.outputs.plan }}
+      CODE_DIR: ${{ github.workspace }}/code
+      OUT_DIR: ${{ github.workspace }}/out
+    steps:
+      # disable-sudo-and-containers stops code from rewriting the firewall.
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+          disable-sudo-and-containers: true
+          allowed-endpoints: >
+            api.openai.com:443
+            ${{ fromJSON(needs.resolve.outputs.plan).voice && 'api.elevenlabs.io:443' || '' }}
+            ${{ fromJSON(needs.resolve.outputs.plan).provider_host }}:443
+
+      - name: Download workflow script
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reproduce-script
+          path: trusted
+
+      - name: Download the bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reproduce-bundle
+
+      - name: Unpack the bundle
+        run: tar -xzf bundle.tgz && rm bundle.tgz
 
       # The only step with secrets. Unrequested allowlisted secrets resolve to
       # empty strings. Keep this list equal to ALLOWED_EXTRA_SECRETS.
       - name: Run tasks
         env:
+          LD_LIBRARY_PATH: ${{ github.workspace }}/syslib
+          LITELLM_LOCAL_MODEL_COST_MAP: "True"
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           ELEVENLABS_API_KEY: ${{ fromJSON(needs.resolve.outputs.plan).voice && secrets.ELEVENLABS_API_KEY || '' }}
           ANTHROPIC_API_KEY: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'ANTHROPIC_API_KEY') && secrets.ANTHROPIC_API_KEY || '' }}
@@ -147,7 +232,7 @@ jobs:
           RESIA_API_KEY: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'RESIA_API_KEY') && secrets.RESIA_API_KEY || '' }}
           RESIA_FULLPLEX_BACKEND_MODEL: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'RESIA_FULLPLEX_BACKEND_MODEL') && secrets.RESIA_FULLPLEX_BACKEND_MODEL || '' }}
           RESIA_FULLPLEX_URL: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'RESIA_FULLPLEX_URL') && secrets.RESIA_FULLPLEX_URL || '' }}
-        run: python3 trusted/.github/scripts/reproduce_submission.py run
+        run: python3 trusted/reproduce_submission.py run
 
       - name: Upload results
         if: always()
@@ -163,13 +248,21 @@ jobs:
   report:
     needs: [resolve, reproduce]
     if: always() && needs.resolve.result == 'success'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       PLAN: ${{ needs.resolve.outputs.plan }}
       OUT_DIR: ${{ github.workspace }}/out
       RUN_RESULT: ${{ needs.reproduce.result }}
     steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            sierra-tau-bench-public.s3.us-west-2.amazonaws.com:443
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

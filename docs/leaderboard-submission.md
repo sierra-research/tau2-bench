@@ -811,6 +811,7 @@ gh workflow run reproduce-submission.yml -f submission=123 -f benchmark=voice-v1
 | `model` | voice-v1: `--audio-native-model` (default: `voice_config.model`). text: `--agent-llm` (required) |
 | `agent_llm_args` | text only: JSON object for `--agent-llm-args` |
 | `secrets` | Names of extra provider secrets the agent needs (see below). Never values |
+| `provider_host` | Hostname the agent may connect to, such as `api.resia.ai`. No scheme, port, wildcard or IP address. Default: the known host of the provider or model (for example `api.resia.ai` for `resia_fullplex`); required when there is none |
 
 The code that runs is the PR head, or the dispatch ref for a merged voice
 submission. 1.x text runs use the `v1.0.1` tag unless the PR changes files
@@ -822,8 +823,13 @@ English pack's reviewed versions, so the workflow refuses those IDs (listed in
 `data/tau2/multilingual/en/<domain>_tasks_en.json`).
 
 The `resolve` job checks the inputs and pins the commit. Its job summary shows
-the PR head SHA, the commit that will run, the command and the secrets it will
-get. The `reproduce` job then waits for approval. The `report` job writes the
+the PR head SHA, the provider host, the commit that will run, the command and
+the secrets it will get. Two jobs then wait for approval in turn. `install`
+builds the environment with access to GitHub, PyPI and the Ubuntu mirrors and no
+secrets. `reproduce` runs the tasks with the secrets and network access only to
+`api.openai.com`, `api.elevenlabs.io` (voice) and the provider host.
+harden-runner enforces both allowlists and sets one policy per job, which is
+why installing and running are separate jobs. The `report` job writes the
 reward for each task and, when the submission's trajectories are on the public
 S3 bucket, a table of submitted and reproduced rewards with the pass rate on the
 sample. A 20-task sample gives roughly ±15 points of noise. Results and
@@ -834,6 +840,13 @@ you approve, read the PR diff at the SHA shown in the `resolve` summary.
 Approval is the only thing that stops a malicious adapter from using the keys.
 The workflow scans the output for secret values and deletes it if it finds one.
 This scan catches accidental leaks, not deliberate exfiltration.
+
+**What the egress block does not stop.** The block stops submitter code from
+sending a key to an arbitrary host. It does not stop code from sending any key
+to the allowed provider host, or OpenAI or ElevenLabs keys to the provider, so
+a provider that wants our keys can still get them. Approvers must still read
+the diff and check that the provider host belongs to the submitter's service,
+and every key the workflow uses should have a low spending cap.
 
 **Setup (repository admin).**
 
@@ -854,7 +867,8 @@ This scan catches accidental leaks, not deliberate exfiltration.
    it. The output scan skips names ending in `_URL` or `_MODEL`, because runs
    may record those settings. To allow a new name, add it to `ALLOWED_EXTRA_SECRETS` in
    `.github/scripts/reproduce_submission.py` and to the `Run tasks` step env in
-   the workflow.
+   the workflow. A URL secret must point at the `provider_host` of the run, or
+   the egress block refuses the connection.
 
 ## Questions?
 

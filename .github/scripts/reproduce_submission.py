@@ -79,6 +79,29 @@ NOISE_NOTE = (
     "a gap smaller than that is consistent with the submitted result."
 )
 
+# Default API host per voice provider, taken from each adapter's default URL.
+# The run job's egress allowlist holds only this host, OpenAI and ElevenLabs.
+VOICE_PROVIDER_HOSTS = {
+    "openai": "api.openai.com",
+    "openai_live": "api.openai.com",
+    "xai": "api.x.ai",
+    "phonic": "api.phonic.co",
+    "qwen": "dashscope-intl.aliyuncs.com",
+    "gemini": "generativelanguage.googleapis.com",
+    "resia_fullplex": "api.resia.ai",
+}
+# Default API host for a text agent, by LiteLLM model prefix.
+TEXT_MODEL_HOSTS = (
+    (re.compile(r"^(openai/|gpt-|o[0-9])"), "api.openai.com"),
+    (re.compile(r"^(anthropic/|claude)"), "api.anthropic.com"),
+    (re.compile(r"^(gemini/)"), "generativelanguage.googleapis.com"),
+    (re.compile(r"^(xai/)"), "api.x.ai"),
+    (re.compile(r"^(openrouter/)"), "openrouter.ai"),
+)
+HOST_RE = re.compile(
+    r"^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    r"(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z][a-z0-9-]*[a-z0-9]$"
+)
 TASK_ID_RE = re.compile(r"^[A-Za-z0-9_.:|\[\]-]{1,200}$")
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
 AGENT_RE = re.compile(r"^[a-z0-9_]{1,64}$")
@@ -294,6 +317,22 @@ def resolve() -> dict:
         pyproject = git_show(code_sha, "pyproject.toml") or ""
         extra = "live" if re.search(r"^live\s*=", pyproject, re.M) else "voice"
 
+    host = env.get("INPUT_PROVIDER_HOST", "").strip().lower()
+    if not host:
+        if benchmark == "voice-v1":
+            host = VOICE_PROVIDER_HOSTS.get(agent, "")
+        else:
+            host = next((h for rx, h in TEXT_MODEL_HOSTS if rx.match(model)), "")
+    if not host:
+        raise InputError(
+            f"provider_host is required: no known API host for {agent} / {model}"
+        )
+    if not HOST_RE.fullmatch(host):
+        raise InputError(
+            "provider_host must be a hostname such as api.example.com "
+            "(no scheme, port, path, wildcard or IP address)"
+        )
+
     methodology = submission.get("methodology") or {}
     argv = ["tau2", "run"]
     if benchmark == "voice-v1":
@@ -327,6 +366,7 @@ def resolve() -> dict:
         "task_ids": task_ids,
         "argv": argv,
         "secrets": secrets,
+        "provider_host": host,
         "trajectory_file": (submission.get("trajectory_files") or {}).get(domain),
         "submitted_user_simulator": methodology.get("user_simulator"),
         "submitted_max_steps_seconds": voice_config.get("max_steps_seconds"),
@@ -360,6 +400,7 @@ def plan_lines(plan: dict, title: str) -> list[str]:
         f"| Submission | {md(plan['submission'])} |",
         f"| PR | {pr} |",
         f"| PR head SHA | {md(plan['pr_head'] or '-')} |",
+        f"| Provider host (egress allowed) | {md(plan['provider_host'])} |",
         f"| Code that runs | {md(plan['code_sha'])} ({plan['code_source']}) |",
         f"| Files changed outside submissions/ | {plan['code_changes']} |",
         f"| Benchmark / domain | {plan['benchmark']} / {plan['domain']} |",
@@ -393,7 +434,9 @@ def cmd_run() -> int:
         print(f"::error::checkout is at {head}, expected {plan['code_sha']}")
         return 1
 
-    argv = ["uv", "run", "--no-sync", *plan["argv"], "--save-to", str(out_dir)]
+    # The install job built the venv; this job has no network for uv.
+    tau2 = str(code_dir / ".venv" / "bin" / "tau2")
+    argv = [tau2, *plan["argv"][1:], "--save-to", str(out_dir)]
     print("Running:", shlex.join(argv), flush=True)
     status = subprocess.run(argv, cwd=code_dir).returncode
 
