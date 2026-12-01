@@ -40,6 +40,7 @@ from tau2.config import (
     DEFAULT_WAIT_TO_RESPOND_THRESHOLD_SELF_SECONDS,
     DEFAULT_YIELD_THRESHOLD_WHEN_INTERRUPTED_SECONDS,
     DEFAULT_YIELD_THRESHOLD_WHEN_INTERRUPTING_SECONDS,
+    resolve_audio_native_model,
 )
 from tau2.data_model.cascaded import CascadedConfig, CascadedConfigRequest
 from tau2.data_model.elicitation import (
@@ -59,6 +60,18 @@ class AudioNativeConfig(BaseModel):
     """
 
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def resolve_apriel_model(cls, value):
+        """Freeze Apriel's effective model into the saved run configuration."""
+        if (
+            isinstance(value, dict)
+            and value.get("provider") == "apriel"
+            and value.get("model") is None
+        ):
+            return {**value, "model": resolve_audio_native_model("apriel")}
+        return value
 
     @model_validator(mode="before")
     @classmethod

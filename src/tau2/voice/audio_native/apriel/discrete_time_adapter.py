@@ -10,8 +10,10 @@ from tau2.config import (
     DEFAULT_AUDIO_NATIVE_TICK_TIMEOUT_BUFFER,
 )
 from tau2.data_model.audio import AudioFormat
+from tau2.data_model.usage import UsageRecord
 from tau2.environment.tool import Tool
 from tau2.voice.audio_native.adapter import DiscreteTimeAdapter
+from tau2.voice.audio_native.apriel.events import AprielRealtimeEvent
 from tau2.voice.audio_native.apriel.provider import AprielRealtimeProvider
 from tau2.voice.audio_native.apriel.tick_runner import TickRunner
 from tau2.voice.audio_native.async_loop import BackgroundAsyncLoop
@@ -47,6 +49,8 @@ class DiscreteTimeAprielAdapter(DiscreteTimeAdapter):
             trace_enabled=provider_trace,
             reasoning_effort=reasoning_effort,
         )
+        self.model = self._provider.model
+        self._usage_response_ids: set[str] = set()
         self._owns_provider = True
         self._bg_loop = BackgroundAsyncLoop()
         self._connected = False
@@ -180,6 +184,7 @@ class DiscreteTimeAprielAdapter(DiscreteTimeAdapter):
     def clear_buffers(self) -> None:
         super().clear_buffers()
         self._tick_runner.reset()
+        self._usage_response_ids = set()
 
     async def _execute_tick(
         self,
@@ -192,7 +197,33 @@ class DiscreteTimeAprielAdapter(DiscreteTimeAdapter):
         # and usage. Apriel only supplies event processing and interruption cuts.
         self._tick_runner.buffered_agent_audio = self._buffered_agent_audio
         self._tick_runner.utterance_transcripts = self._utterance_transcripts
-        await self._tick_runner.execute_tick(user_audio, result, tick_start)
+        try:
+            await self._tick_runner.execute_tick(user_audio, result, tick_start)
+        finally:
+            self._record_response_usage(result)
+
+    def _record_response_usage(self, result: TickResult) -> None:
+        """Record each response's usage once, including failed tick attempts."""
+        for event in result.events:
+            if (
+                not isinstance(event, AprielRealtimeEvent)
+                or event.type != "response.done"
+                or not event.usage
+            ):
+                continue
+            identity = event.response_id or event.event_id
+            if identity is not None and identity in self._usage_response_ids:
+                continue
+            self.record_usage(
+                UsageRecord.from_openai_realtime_usage(
+                    event.usage,
+                    provider="apriel",
+                    model=self.model,
+                    scope_id=event.response_id,
+                )
+            )
+            if identity is not None:
+                self._usage_response_ids.add(identity)
 
     async def _flush_pending_tool_results(self) -> None:
         await self._tick_runner.flush_tool_results(self._pending_tool_results)

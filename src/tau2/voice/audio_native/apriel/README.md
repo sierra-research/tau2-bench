@@ -20,6 +20,9 @@ APRIEL_MODEL_NAME=Apriel-Voice-27B-Preview
 
 Set `APRIEL_MODEL_NAME` (or `--audio-native-model`) to the attached backend model
 returned by `/v1/models`. This branch's existing model default is unchanged.
+The model is resolved when the run configuration is created, after `.env` is
+loaded. An explicit `--audio-native-model` takes precedence. The resolved model
+is recorded in the results and reused when a saved configuration is loaded.
 The URL accepts an HTTP(S) origin, `/v1`, or a WS(S) `/v1/realtime` URL; it is
 normalized to the WebSocket endpoint. Credentials must never be placed in URLs.
 
@@ -31,6 +34,10 @@ The transport helper `connection.resolve_model` performs verified HTTPS discover
 Without the cloud token, direct realtime bearer authentication is retained.
 The optional `APRIEL_REALTIME_TLS_SERVER_NAME` controls verified TLS SNI for
 endpoint aliases.
+
+Token usage reported in `response.done` is saved in the adapter's usage ledger
+and tick results, once per response. The ledger remains available after the
+session is disconnected.
 
 Each session requests and verifies `apriel.playback_clock="media"` and
 `apriel.turn_clock="media"` before sending audio. The backend must support these

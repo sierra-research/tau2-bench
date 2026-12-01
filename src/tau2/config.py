@@ -263,7 +263,7 @@ DEFAULT_AVARTHA_BOOT_ATTEMPTS = 3
 # =============================================================================
 # APRIEL PROVIDER
 # =============================================================================
-DEFAULT_APRIEL_MODEL = os.environ.get("APRIEL_MODEL_NAME", "Apriel-Voice-27B-Preview")
+DEFAULT_APRIEL_MODEL = "Apriel-Voice-27B-Preview"
 DEFAULT_APRIEL_WEBSOCKET_MAX_SIZE_BYTES = 16 * 1024 * 1024
 
 # =============================================================================
@@ -285,6 +285,16 @@ DEFAULT_AUDIO_NATIVE_MODELS = {
     "apriel": DEFAULT_APRIEL_MODEL,
     "livekit": "dummy",
 }
+
+
+def resolve_audio_native_model(provider: str, model: str | None = None) -> str:
+    """Resolve a requested model at run construction, after dotenv is loaded."""
+    if model is not None:
+        return model
+    if provider == "apriel":
+        return os.environ.get("APRIEL_MODEL_NAME") or DEFAULT_APRIEL_MODEL
+    return DEFAULT_AUDIO_NATIVE_MODELS[provider]
+
 
 DEFAULT_AUDIO_NATIVE_REASONING_EFFORT: dict[str, str | None] = {
     "launa": None,

@@ -22,6 +22,7 @@ from tau2.config import (
     DEFAULT_APRIEL_MODEL,
     DEFAULT_APRIEL_WEBSOCKET_MAX_SIZE_BYTES,
     DEFAULT_OPENAI_NOISE_REDUCTION,
+    resolve_audio_native_model,
 )
 from tau2.data_model.audio import TELEPHONY_AUDIO_FORMAT, AudioFormat
 from tau2.environment.tool import Tool
@@ -116,7 +117,7 @@ class AprielRealtimeProvider:
         reasoning_effort: Optional[str] = None,
         cloud_auth_token: Optional[str] = None,
     ):
-        self.model = model or self.DEFAULT_MODEL
+        self.model = resolve_audio_native_model("apriel", model)
         if not self.model:
             raise ValueError(
                 "Apriel model not provided. Set APRIEL_MODEL_NAME in .env."
