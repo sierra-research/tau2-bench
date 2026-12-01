@@ -18,6 +18,18 @@ jobs:
     # required reviewer (see docs/leaderboard-submission.md).
     environment: trajectory-upload
     steps:
+      - name: Block egress except S3 and STS
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+          disable-sudo-and-containers: true
+          allowed-endpoints: >
+            github.com:443
+            sierra-tau-bench-public.s3.us-west-2.amazonaws.com:443
+            s3.us-west-2.amazonaws.com:443
+            sts.us-west-2.amazonaws.com:443
+            sts.amazonaws.com:443
+
       - name: Checkout
         uses: actions/checkout@v4
 

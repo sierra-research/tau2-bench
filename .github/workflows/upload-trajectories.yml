@@ -5,6 +5,14 @@ name: Upload submission trajectories to S3
 # checks. Started by hand (or by the review session) after a maintainer approves
 # the submission. See docs/leaderboard-submission.md, "Upload trajectories with
 # the workflow".
+#
+# Jobs:
+#   resolve             validate inputs, compute the egress allowlist (no secrets)
+#   download-and-check  download into quarantine and run every check (no secrets,
+#                       no environment); hand off the checked files and a manifest
+#   upload              the one approval (trajectory-upload environment); verify
+#                       the manifest first, then get AWS credentials and upload
+# Every job blocks network egress except for the hosts it needs.
 
 on:
   workflow_dispatch:
@@ -49,26 +57,43 @@ concurrency:
   group: upload-trajectories-${{ inputs.submission_name }}
   cancel-in-progress: false
 
+env:
+  SUBMISSION_NAME: ${{ inputs.submission_name }}
+  SOURCE: ${{ inputs.source }}
+  SOURCE_SUBDIR: ${{ inputs.source_subdir }}
+  CHECKSUMS_FILE: ${{ inputs.checksums_file }}
+  LAYOUT: ${{ inputs.layout }}
+  DRY_RUN: ${{ inputs.dry_run }}
+  SCRIPT: .github/scripts/upload_trajectories.py
+
 jobs:
-  upload:
+  resolve:
     runs-on: ubuntu-24.04
-    environment: trajectory-upload
-    timeout-minutes: 240
-    env:
-      SUBMISSION_NAME: ${{ inputs.submission_name }}
-      SOURCE: ${{ inputs.source }}
-      SOURCE_SUBDIR: ${{ inputs.source_subdir }}
-      CHECKSUMS_FILE: ${{ inputs.checksums_file }}
-      LAYOUT: ${{ inputs.layout }}
-      DRY_RUN: ${{ inputs.dry_run }}
-      SCRIPT: .github/scripts/upload_trajectories.py
-      GITLEAKS_VERSION: 8.30.1
-      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    timeout-minutes: 10
+    outputs:
+      kind: ${{ steps.validate.outputs.kind }}
+      source_hosts: ${{ steps.validate.outputs.source_hosts }}
+      endpoints: ${{ steps.validate.outputs.endpoints }}
+      subdir: ${{ steps.validate.outputs.subdir }}
+      checksums_file: ${{ steps.validate.outputs.checksums_file }}
+      layout: ${{ steps.validate.outputs.layout }}
+      bucket: ${{ steps.validate.outputs.bucket }}
+      dest_prefix: ${{ steps.validate.outputs.dest_prefix }}
+      dest: ${{ steps.validate.outputs.dest }}
     steps:
+      - name: Block egress
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+          disable-sudo-and-containers: true
+          allowed-endpoints: >
+            github.com:443
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout: .github/scripts
 
       - name: Validate inputs
         id: validate
@@ -80,6 +105,50 @@ jobs:
             --subdir "$SOURCE_SUBDIR" \
             --checksums-file "$CHECKSUMS_FILE" \
             --layout "$LAYOUT" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Summary
+        env:
+          SOURCE_HOSTS: ${{ steps.validate.outputs.source_hosts }}
+          ENDPOINTS: ${{ steps.validate.outputs.endpoints }}
+          DEST: ${{ steps.validate.outputs.dest }}
+        run: |
+          {
+            echo "## Resolve"
+            echo
+            echo "- Source host: \`$SOURCE_HOSTS\`"
+            echo "- Download job egress allowlist: \`$ENDPOINTS\`"
+            echo "- Destination: \`$DEST\`"
+            echo "- Dry run: $DRY_RUN"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  download-and-check:
+    needs: resolve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    outputs:
+      manifest_sha256: ${{ steps.manifest.outputs.manifest_sha256 }}
+      file_count: ${{ steps.manifest.outputs.file_count }}
+      total_bytes: ${{ steps.manifest.outputs.total_bytes }}
+      layout: ${{ steps.stage.outputs.layout }}
+    env:
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+      VALID_SUBDIR: ${{ needs.resolve.outputs.subdir }}
+      VALID_CHECKSUMS: ${{ needs.resolve.outputs.checksums_file }}
+      VALID_LAYOUT: ${{ needs.resolve.outputs.layout }}
+    steps:
+      - name: Block egress except the source
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+          disable-sudo-and-containers: true
+          allowed-endpoints: ${{ needs.resolve.outputs.endpoints }}
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
 
       - name: Create quarantine directory
         run: |
@@ -102,9 +171,6 @@ jobs:
           "$RUNNER_TEMP/bin/gitleaks" version
 
       - name: Download source into quarantine
-        env:
-          VALID_SUBDIR: ${{ steps.validate.outputs.subdir }}
-          VALID_CHECKSUMS: ${{ steps.validate.outputs.checksums_file }}
         run: |
           set -euo pipefail
           python3 -I "$SCRIPT" fetch \
@@ -115,10 +181,6 @@ jobs:
             --checksums-file "$VALID_CHECKSUMS"
 
       - name: Check contents
-        id: check
-        env:
-          VALID_SUBDIR: ${{ steps.validate.outputs.subdir }}
-          VALID_CHECKSUMS: ${{ steps.validate.outputs.checksums_file }}
         run: |
           set -euo pipefail
           python3 -I "$SCRIPT" check \
@@ -130,9 +192,6 @@ jobs:
 
       - name: Stage upload folder
         id: stage
-        env:
-          VALID_SUBDIR: ${{ steps.validate.outputs.subdir }}
-          VALID_LAYOUT: ${{ steps.validate.outputs.layout }}
         run: |
           set -euo pipefail
           python3 -I "$SCRIPT" stage \
@@ -141,6 +200,122 @@ jobs:
             --layout "$VALID_LAYOUT" \
             --out "$RUNNER_TEMP/staged" | tee -a "$GITHUB_OUTPUT"
 
+      - name: Write checksum manifest
+        id: manifest
+        env:
+          UPLOAD_DIR: ${{ steps.stage.outputs.upload_dir }}
+        run: |
+          set -euo pipefail
+          # The check step rejected control characters and backslashes in names,
+          # so each manifest line is "<sha256>  ./<path>".
+          mkdir "$RUNNER_TEMP/manifest"
+          manifest="$RUNNER_TEMP/manifest/MANIFEST.sha256"
+          (cd "$UPLOAD_DIR" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$manifest"
+          {
+            echo "manifest_sha256=$(sha256sum "$manifest" | cut -d' ' -f1)"
+            echo "file_count=$(wc -l < "$manifest")"
+            echo "total_bytes=$(find "$UPLOAD_DIR" -type f -printf '%s\n' | awk '{s+=$1} END {print s+0}')"
+          } | tee -a "$GITHUB_OUTPUT"
+
+      - name: Hand off checked files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trajectories-${{ github.run_id }}
+          path: ${{ steps.stage.outputs.upload_dir }}
+          retention-days: 1
+          include-hidden-files: true
+          if-no-files-found: error
+
+      - name: Hand off manifest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manifest-${{ github.run_id }}
+          path: ${{ runner.temp }}/manifest/MANIFEST.sha256
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Summary
+        if: ${{ always() }}
+        env:
+          SOURCE_HOSTS: ${{ needs.resolve.outputs.source_hosts }}
+          DEST: ${{ needs.resolve.outputs.dest }}
+          OUTCOME: ${{ job.status }}
+          STAGED_LAYOUT: ${{ steps.stage.outputs.layout }}
+        run: |
+          python3 -I "$SCRIPT" summary \
+            --report "$RUNNER_TEMP/report.json" \
+            --source "$SOURCE" \
+            --source-hosts "$SOURCE_HOSTS" \
+            --subdir "$SOURCE_SUBDIR" \
+            --layout "${STAGED_LAYOUT:-$LAYOUT}" \
+            --dest "${DEST:-not computed}" \
+            --dry-run "$DRY_RUN" \
+            --outcome "$OUTCOME" \
+            --output "$GITHUB_STEP_SUMMARY"
+
+  upload:
+    needs: [resolve, download-and-check]
+    runs-on: ubuntu-24.04
+    environment: trajectory-upload
+    timeout-minutes: 120
+    env:
+      BUCKET: ${{ needs.resolve.outputs.bucket }}
+      PREFIX: ${{ needs.resolve.outputs.dest_prefix }}
+      DEST: ${{ needs.resolve.outputs.dest }}
+      MANIFEST_SHA256: ${{ needs.download-and-check.outputs.manifest_sha256 }}
+      FILE_COUNT: ${{ needs.download-and-check.outputs.file_count }}
+      TOTAL_BYTES: ${{ needs.download-and-check.outputs.total_bytes }}
+      STAGED_LAYOUT: ${{ needs.download-and-check.outputs.layout }}
+    steps:
+      - name: Block egress except S3 and STS
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: block
+          disable-sudo-and-containers: true
+          allowed-endpoints: >
+            github.com:443
+            sierra-tau-bench-public.s3.us-west-2.amazonaws.com:443
+            s3.us-west-2.amazonaws.com:443
+            sts.us-west-2.amazonaws.com:443
+            sts.amazonaws.com:443
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Download manifest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: manifest-${{ github.run_id }}
+          path: ${{ runner.temp }}/manifest
+
+      - name: Download checked files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: trajectories-${{ github.run_id }}
+          path: ${{ runner.temp }}/handoff
+
+      - name: Verify files against the manifest
+        run: |
+          set -euo pipefail
+          manifest="$RUNNER_TEMP/manifest/MANIFEST.sha256"
+          # The manifest hash comes from the download job's outputs, not the artifact.
+          echo "${MANIFEST_SHA256}  ${manifest}" | sha256sum --check --strict
+          cd "$RUNNER_TEMP/handoff"
+          if [ -n "$(find . ! -type f ! -type d -print -quit)" ]; then
+            echo "::error::handoff has an entry that is not a regular file or folder"
+            exit 1
+          fi
+          sha256sum --check --strict --quiet "$manifest"
+          if ! diff <(cut -c67- "$manifest" | sort) <(find . -type f | sort) > /dev/null; then
+            echo "::error::handoff files differ from the manifest"
+            exit 1
+          fi
+          echo "Verified $(wc -l < "$manifest") files against the manifest."
+
+      # Credentials are set only after the handoff is verified.
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
@@ -150,12 +325,9 @@ jobs:
 
       - name: Check destination prefix is empty
         id: dest_empty
-        env:
-          BUCKET: ${{ steps.validate.outputs.bucket }}
-          PREFIX: ${{ steps.validate.outputs.dest_prefix }}
         run: |
           set -euo pipefail
-          # The ls must succeed; an access error is not "empty".
+          # The listing must succeed; an access error is not "empty".
           # shellcheck disable=SC2016 # the backticks are JMESPath, not shell
           count="$(aws s3api list-objects-v2 --bucket "$BUCKET" --prefix "$PREFIX" \
             --page-size 1 --max-items 1 --query 'length(Contents || `[]`)' --output text)"
@@ -167,63 +339,56 @@ jobs:
           echo "s3://$BUCKET/$PREFIX is empty"
 
       - name: Planned upload
-        env:
-          DEST: ${{ steps.validate.outputs.dest }}
-          UPLOAD_DIR: ${{ steps.stage.outputs.upload_dir }}
-          STAGED_LAYOUT: ${{ steps.stage.outputs.layout }}
         run: |
           set -euo pipefail
-          echo "Planned ($STAGED_LAYOUT layout): aws s3 cp --recursive $UPLOAD_DIR/ $DEST"
-          echo "Files: $(find "$UPLOAD_DIR" -type f | wc -l), bytes: $(du -sb --apparent-size "$UPLOAD_DIR" | cut -f1)"
+          echo "Planned ($STAGED_LAYOUT layout): aws s3 cp --recursive <handoff>/ $DEST"
+          echo "Files: $FILE_COUNT, bytes: $TOTAL_BYTES"
           echo "Top-level entries:"
-          find "$UPLOAD_DIR" -mindepth 1 -maxdepth 1 -printf '  %f\n' | sort
+          find "$RUNNER_TEMP/handoff" -mindepth 1 -maxdepth 1 -printf '  %f\n' | sort
           if [ "$DRY_RUN" = "true" ]; then
             echo "Dry run: not writing to S3."
           fi
 
       - name: Upload to S3
         if: ${{ !inputs.dry_run }}
-        env:
-          DEST: ${{ steps.validate.outputs.dest }}
-          UPLOAD_DIR: ${{ steps.stage.outputs.upload_dir }}
         run: |
           set -euo pipefail
           aws s3 cp --recursive --no-follow-symlinks --only-show-errors --no-progress \
-            "$UPLOAD_DIR/" "$DEST"
+            "$RUNNER_TEMP/handoff/" "$DEST"
 
       - name: Verify upload
         id: verify
         if: ${{ !inputs.dry_run }}
-        env:
-          BUCKET: ${{ steps.validate.outputs.bucket }}
-          PREFIX: ${{ steps.validate.outputs.dest_prefix }}
-          UPLOAD_DIR: ${{ steps.stage.outputs.upload_dir }}
         run: |
           set -euo pipefail
           aws s3api list-objects-v2 --bucket "$BUCKET" --prefix "$PREFIX" \
             --output json > "$RUNNER_TEMP/listing.json"
           python3 -I "$SCRIPT" verify-upload \
-            --local "$UPLOAD_DIR" \
+            --local "$RUNNER_TEMP/handoff" \
             --listing "$RUNNER_TEMP/listing.json" \
             --prefix "$PREFIX"
 
-      - name: Job summary
+      - name: Summary
         if: ${{ always() }}
         env:
-          DEST: ${{ steps.validate.outputs.dest }}
           OUTCOME: ${{ job.status }}
           DEST_EMPTY: ${{ steps.dest_empty.outcome }}
           VERIFIED: ${{ steps.verify.outcome }}
-          STAGED_LAYOUT: ${{ steps.stage.outputs.layout }}
         run: |
-          python3 -I "$SCRIPT" summary \
-            --report "$RUNNER_TEMP/report.json" \
-            --source "$SOURCE" \
-            --subdir "$SOURCE_SUBDIR" \
-            --layout "${STAGED_LAYOUT:-$LAYOUT}" \
-            --dest "${DEST:-not computed}" \
-            --dry-run "$DRY_RUN" \
-            --outcome "$OUTCOME" \
-            --dest-empty "$DEST_EMPTY" \
-            --verified "$VERIFIED" \
-            --output "$GITHUB_STEP_SUMMARY"
+          if [ "$OUTCOME" != "success" ]; then
+            result="Failed: see the job log"
+          elif [ "$DRY_RUN" = "true" ]; then
+            result="Dry run: all checks passed, nothing written to S3"
+          else
+            result="Uploaded and verified"
+          fi
+          {
+            echo "## Upload"
+            echo
+            echo "- Result: **$result**"
+            echo "- Destination: \`$DEST\`"
+            echo "- Layout: \`$STAGED_LAYOUT\`"
+            echo "- Files: $FILE_COUNT, total bytes: $TOTAL_BYTES"
+            echo "- Destination prefix empty: $DEST_EMPTY"
+            echo "- Uploaded keys and sizes match: $VERIFIED"
+          } >> "$GITHUB_STEP_SUMMARY"

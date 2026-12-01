@@ -90,6 +90,17 @@ def _boundary(chars: bytes) -> re.Pattern | None:
 
 KEY_BOUNDARIES = [_boundary(c) for _, _, c in KEY_PATTERNS]
 
+# Egress allowlists for step-security/harden-runner in the download job,
+# observed in an audit-mode run (see docs/leaderboard-submission.md).
+# github.com serves the checkout and the gitleaks release, which redirects to
+# release-assets.githubusercontent.com.
+BASE_ENDPOINTS = ["github.com:443", "release-assets.githubusercontent.com:443"]
+SOURCE_ENDPOINTS = {
+    "gs": ["storage.googleapis.com:443"],
+    # Hugging Face serves small files itself and redirects LFS/Xet files to its CDN.
+    "hf": ["huggingface.co:443", "__HF_CDN__"],
+}
+
 MAX_LISTED = 200
 USER_AGENT = "tau2-bench-upload-trajectories"
 
@@ -211,8 +222,15 @@ def cmd_validate(args: argparse.Namespace) -> None:
     if layout not in LAYOUTS:
         raise CheckError(f"layout must be one of {', '.join(LAYOUTS)}")
     prefix = f"submissions/{args.name}/trajectories/"
+    if src["kind"] == "https":
+        parsed = urllib.parse.urlsplit(src["url"])
+        source_hosts = [f"{parsed.hostname}:{parsed.port or 443}"]
+    else:
+        source_hosts = SOURCE_ENDPOINTS[src["kind"]]
     out = {
         "kind": src["kind"],
+        "source_hosts": " ".join(source_hosts),
+        "endpoints": " ".join(BASE_ENDPOINTS + source_hosts),
         "subdir": subdir,
         "checksums_file": checksums,
         "layout": layout,
@@ -987,19 +1005,16 @@ def cmd_summary(args: argparse.Namespace) -> None:
         return "`" + safe_text(value).replace("`", "'")[:300] + "`"
 
     if args.outcome == "success":
-        result = (
-            "Dry run: all checks passed, nothing written to S3"
-            if dry
-            else "Uploaded and verified"
-        )
+        result = "All checks passed; the upload job runs after approval"
     else:
         result = "Failed: see the job log"
     lines = [
-        "## Trajectory upload",
+        "## Download and check",
         "",
         f"- Result: **{result}**",
         f"- Mode: {'dry run' if dry else 'upload'}",
         f"- Source: {code(args.source)}",
+        f"- Allowed source hosts: {code(args.source_hosts or 'not computed')}",
         f"- Source folder: {code(args.subdir)}",
         f"- Layout: {code(args.layout)}",
         f"- Destination: {code(args.dest)}",
@@ -1075,6 +1090,7 @@ def main() -> int:
         "report",
         "source",
         "subdir",
+        "source-hosts",
         "layout",
         "dest",
         "dry-run",
