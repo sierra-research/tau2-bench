@@ -1,13 +1,25 @@
-"""Discrete-time adapter for the atoms cascade, run locally as one bot per call.
+"""Discrete-time adapter for the atoms cascade: one bot per call, hosted or local.
 
-Each call spawns the Atoms bot from an Atoms checkout and talks to it as a
-Twilio media stream over a local WebSocket: tau2's 8 kHz mu-law caller audio goes out as ``media`` frames, the bot's audio comes
-back the same way, and ``clear`` marks a barge-in. The bot also sends each tool
-call (``atoms_tool_call``, answered with ``atoms_tool_result``) and each word as
-its transport plays it (``atoms_word``), ending each TTS context with
-``atoms_speech_end``.
+Each call talks to one Atoms bot as a Twilio media stream over a WebSocket:
+tau2's 8 kHz mu-law caller audio goes out as ``media`` frames, the bot's audio
+comes back the same way, and ``clear`` marks a barge-in. The bot also sends
+each tool call (``atoms_tool_call``, answered with ``atoms_tool_result``) and
+each word as its transport plays it (``atoms_word``), ending each TTS context
+with ``atoms_speech_end``.
 
-The run is configured through the environment:
+With ``ATOMS_TAU_WS_URL`` set, each call connects to a hosted endpoint that
+starts the bot on its side:
+
+- ``ATOMS_TAU_WS_URL``: the endpoint's WebSocket URL.
+- ``ATOMS_TAU_API_KEY``: the endpoint's access key, sent as a bearer token.
+- ``ATOMS_TAU_OUTPUT``: optional; a folder where each call records the
+  endpoint's build and call name.
+
+The endpoint fixes every agent setting. The adapter sends it the call's system
+prompt and tool schemas in an ``atoms_configure`` message and waits for
+``atoms_ready``, which names the build that will answer.
+
+Without it, each call starts the bot from an Atoms checkout on this machine:
 
 - ``ATOMS_TAU_REPO``: the Atoms checkout whose ``.venv`` runs the bot.
 - ``ATOMS_TAU_BOT_MODULE``: the bot's module in that checkout, run with
@@ -51,6 +63,8 @@ from tau2.voice.audio_native.tick_result import TickResult
 
 DEFAULT_ATOMS_MODEL = "electron-2.0"
 _BOT_READY_TIMEOUT_S = 90.0
+# A hosted endpoint may queue a call for a free slot before starting its bot.
+_REMOTE_READY_TIMEOUT_S = 240.0
 _BOT_EXIT_TIMEOUT_S = 10.0
 _VOIP_CHUNK_BYTES = 160  # 20 ms of 8 kHz mu-law
 
@@ -158,12 +172,32 @@ class DiscreteTimeAtomsAdapter(DiscreteTimeAdapter):
         # The bot speaks and listens on the wall clock, as a phone call does.
         self.realtime_pacing = True
 
-        self._repo = Path(os.environ["ATOMS_TAU_REPO"])
-        self._bot_module = os.environ["ATOMS_TAU_BOT_MODULE"]
-        self._output = Path(os.environ["ATOMS_TAU_OUTPUT"])
-        self._bot_settings = json.loads(os.environ.get("ATOMS_TAU_BOT") or "{}")
-        self._env_file = os.environ.get("ATOMS_TAU_ENV_FILE")
-        self._start_spacing = float(os.environ.get("ATOMS_TAU_START_SPACING_S") or 3.0)
+        self._remote_url = os.environ.get("ATOMS_TAU_WS_URL") or None
+        if self._remote_url:
+            if not self._remote_url.startswith(("wss://", "ws://")):
+                raise ValueError("ATOMS_TAU_WS_URL must be a ws:// or wss:// URL")
+            self._api_key = os.environ.get("ATOMS_TAU_API_KEY")
+            if not self._api_key:
+                raise ValueError("ATOMS_TAU_API_KEY is required with ATOMS_TAU_WS_URL")
+            if os.environ.get("ATOMS_TAU_BOT"):
+                raise ValueError(
+                    "ATOMS_TAU_BOT has no effect with ATOMS_TAU_WS_URL: the endpoint fixes the agent's settings"
+                )
+            output = os.environ.get("ATOMS_TAU_OUTPUT")
+            self._output = Path(output) if output else None
+            self._start_spacing = 0.0
+        else:
+            self._repo = Path(os.environ["ATOMS_TAU_REPO"])
+            self._bot_module = os.environ["ATOMS_TAU_BOT_MODULE"]
+            self._output = Path(os.environ["ATOMS_TAU_OUTPUT"])
+            self._bot_settings = json.loads(os.environ.get("ATOMS_TAU_BOT") or "{}")
+            self._env_file = os.environ.get("ATOMS_TAU_ENV_FILE")
+            self._start_spacing = float(
+                os.environ.get("ATOMS_TAU_START_SPACING_S") or 3.0
+            )
+        # The build a hosted endpoint answered with, from its atoms_ready.
+        self.build: str | None = None
+        self._call_id: str | None = None
 
         self._bg_loop = BackgroundAsyncLoop()
         self._connected = False
@@ -212,9 +246,12 @@ class DiscreteTimeAtomsAdapter(DiscreteTimeAdapter):
             self.disconnect()
         self._bg_loop.start()
         try:
+            ready_timeout = (
+                _REMOTE_READY_TIMEOUT_S if self._remote_url else _BOT_READY_TIMEOUT_S
+            )
             self._bg_loop.run_coroutine(
                 self._async_connect(system_prompt, tools),
-                timeout=_BOT_READY_TIMEOUT_S + 30 * self._start_spacing + 10,
+                timeout=ready_timeout + 30 * self._start_spacing + 10,
             )
         except Exception as exc:
             self._stop_bot()
@@ -225,6 +262,91 @@ class DiscreteTimeAtomsAdapter(DiscreteTimeAdapter):
 
     async def _async_connect(self, system_prompt: str, tools: list[Tool]) -> None:
         call_id = f"tau-{uuid.uuid4().hex[:12]}"
+        self._call_id = call_id
+        if self._remote_url:
+            await self._open_remote(call_id, system_prompt, tools)
+        else:
+            await self._open_local(call_id, system_prompt, tools)
+        await self._ws.send(
+            json.dumps({"event": "connected", "protocol": "Call", "version": "1.0.0"})
+        )
+        await self._ws.send(
+            json.dumps(
+                {
+                    "event": "start",
+                    "streamSid": call_id,
+                    "start": {
+                        "streamSid": call_id,
+                        "callSid": call_id,
+                        "mediaFormat": {
+                            "encoding": "audio/x-mulaw",
+                            "sampleRate": 8000,
+                            "channels": 1,
+                        },
+                    },
+                }
+            )
+        )
+        self._events = asyncio.Queue()
+        self._reader = asyncio.create_task(self._read_events())
+
+    async def _open_remote(
+        self, call_id: str, system_prompt: str, tools: list[Tool]
+    ) -> None:
+        """Open the call on the hosted endpoint and wait until its bot is ready."""
+        self._ws = await websockets.connect(
+            self._remote_url,
+            additional_headers={"Authorization": f"Bearer {self._api_key}"},
+            max_size=None,
+            open_timeout=30,
+        )
+        try:
+            await self._ws.send(
+                json.dumps(
+                    {
+                        "event": "atoms_configure",
+                        "call_id": call_id,
+                        "model": self.model,
+                        "system_prompt": system_prompt,
+                        "tools": [tool.openai_schema for tool in tools],
+                    },
+                    ensure_ascii=False,
+                )
+            )
+            reply = json.loads(
+                await asyncio.wait_for(self._ws.recv(), _REMOTE_READY_TIMEOUT_S)
+            )
+            if reply.get("event") != "atoms_ready":
+                raise RuntimeError(
+                    f"the endpoint refused the call: {reply.get('error') or reply}"
+                )
+        except BaseException:
+            await self._ws.close()
+            raise
+        self.build = reply.get("build")
+        logger.info(
+            f"atoms call {call_id}: endpoint build {self.build}, model {reply.get('model')},"
+            f" endpoint call {reply.get('call')}"
+        )
+        if self._output is not None:
+            self.call_dir = self._output / call_id
+            self.call_dir.mkdir(parents=True, exist_ok=True)
+            (self.call_dir / "atoms_endpoint.json").write_text(
+                json.dumps(
+                    {
+                        "url": self._remote_url,
+                        "build": self.build,
+                        "model": reply.get("model"),
+                        "endpoint_call": reply.get("call"),
+                    },
+                    indent=1,
+                )
+            )
+
+    async def _open_local(
+        self, call_id: str, system_prompt: str, tools: list[Tool]
+    ) -> None:
+        """Start the call's bot on this machine and open its media stream."""
         self.call_dir = self._output / call_id
         self.call_dir.mkdir(parents=True, exist_ok=True)
         config_path = self.call_dir / "atoms_bot_config.json"
@@ -277,28 +399,6 @@ class DiscreteTimeAtomsAdapter(DiscreteTimeAdapter):
                 await asyncio.sleep(0.2)
 
         self._ws = await websockets.connect(f"ws://127.0.0.1:{port}/ws", max_size=None)
-        await self._ws.send(
-            json.dumps({"event": "connected", "protocol": "Call", "version": "1.0.0"})
-        )
-        await self._ws.send(
-            json.dumps(
-                {
-                    "event": "start",
-                    "streamSid": call_id,
-                    "start": {
-                        "streamSid": call_id,
-                        "callSid": call_id,
-                        "mediaFormat": {
-                            "encoding": "audio/x-mulaw",
-                            "sampleRate": 8000,
-                            "channels": 1,
-                        },
-                    },
-                }
-            )
-        )
-        self._events = asyncio.Queue()
-        self._reader = asyncio.create_task(self._read_events())
 
     def _spawn_bot(self, config_path: Path, port: int) -> None:
         self._log_file = open(self.call_dir / "atoms_bot.log", "w")
@@ -356,7 +456,7 @@ class DiscreteTimeAtomsAdapter(DiscreteTimeAdapter):
             return
         try:
             await self._ws.send(
-                json.dumps({"event": "stop", "streamSid": self.call_dir.name})
+                json.dumps({"event": "stop", "streamSid": self._call_id})
             )
             await self._ws.close()
         finally:
@@ -444,7 +544,7 @@ class DiscreteTimeAtomsAdapter(DiscreteTimeAdapter):
                 json.dumps(
                     {
                         "event": "media",
-                        "streamSid": self.call_dir.name,
+                        "streamSid": self._call_id,
                         "media": {"payload": base64.b64encode(chunk).decode("ascii")},
                     }
                 )
@@ -562,6 +662,11 @@ class DiscreteTimeAtomsAdapter(DiscreteTimeAdapter):
         elif kind == "atoms_closed":
             # Only the bot can close the stream while ticks still run; a call
             # without its agent would otherwise sit silent until tau2's limit.
+            if self._remote_url:
+                raise RuntimeError(
+                    f"the atoms endpoint closed call {self._call_id} mid-call"
+                    f" (build {self.build})"
+                )
             code = self._process.poll() if self._process is not None else None
             raise RuntimeError(
                 f"atoms bot hung up mid-call (exit code {code}); see {self.call_dir}/atoms_bot.log"

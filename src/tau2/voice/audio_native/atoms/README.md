@@ -6,9 +6,11 @@ Model, speech and turn-taking settings belong to the agent.
 
 ## How a call runs
 
-Each call starts one Atoms bot process on this machine and talks to it as a Twilio media stream over a local WebSocket.
+Each call talks to one Atoms bot as a Twilio media stream over a WebSocket.
+The bot runs on smallest.ai's hosted endpoint (remote mode) or, for development, as a process on this machine.
 
-1. The adapter writes the call's settings (the policy, the tool schemas, the run's agent settings) to the call's folder and starts the bot from an Atoms checkout.
+1. In remote mode the adapter connects to the endpoint with its access key and sends the call's policy and tool schemas in an `atoms_configure` message; the endpoint starts a bot with the agent's fixed settings and answers `atoms_ready`, naming the build.
+   Locally, the adapter writes the call's settings (the policy, the tool schemas, the run's agent settings) to the call's folder and starts the bot from an Atoms checkout.
 2. τ-bench's 8 kHz mu-law caller audio goes to the bot as `media` frames, one tick at a time; the bot's audio comes back the same way.
 3. The bot sends `clear` when the caller barges in; the adapter drops the bot audio still queued, as the base class does for other providers.
 4. Tool calls come from the bot as `atoms_tool_call`; the adapter returns τ-bench's result as `atoms_tool_result`.
@@ -17,7 +19,19 @@ Each call starts one Atoms bot process on this machine and talks to it as a Twil
 
 ## Configuration
 
-The run is configured through the environment:
+The run is configured through the environment.
+
+Remote mode, against the hosted endpoint:
+
+| Variable | Description |
+|---|---|
+| `ATOMS_TAU_WS_URL` | The endpoint's WebSocket URL (required) |
+| `ATOMS_TAU_API_KEY` | The endpoint's access key, sent as a bearer token (required) |
+| `ATOMS_TAU_OUTPUT` | A folder where each call records the endpoint's build and call name (optional) |
+
+The endpoint fixes the agent's settings, so `ATOMS_TAU_BOT` is rejected in remote mode.
+
+Local mode, with an Atoms checkout on this machine:
 
 | Variable | Description |
 |---|---|
@@ -36,10 +50,11 @@ The user simulator generates the caller in real time, as for `openai_live` and `
 ## Run
 
 ```bash
-export ATOMS_TAU_REPO=<atoms checkout> ATOMS_TAU_BOT_MODULE=<bot module> ATOMS_TAU_OUTPUT=<folder for call logs>
+export ATOMS_TAU_WS_URL=<endpoint URL> ATOMS_TAU_API_KEY=<access key>
 tau2 run --audio-native --audio-native-provider atoms --benchmark voice-v1 --speech-complexity regular
 ```
 
 ## Notes for reviewers
 
-The agent behind the adapter is smallest.ai's own code and is not part of this repository; the adapter only starts it and carries audio, tool calls and the events above.
+The agent behind the adapter is smallest.ai's own code and is not part of this repository.
+In remote mode it runs on smallest.ai's endpoint and nothing of it runs on the machine running τ-bench; the adapter only carries audio, tool calls and the events above.
