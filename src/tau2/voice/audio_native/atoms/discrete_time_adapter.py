@@ -28,6 +28,9 @@ Without it, each call starts the bot from an Atoms checkout on this machine:
 - ``ATOMS_TAU_BOT``: JSON of the agent settings every call shares.
 - ``ATOMS_TAU_ENV_FILE``: the keys file the bot loads.
 - ``ATOMS_TAU_START_SPACING_S``: the least time between two bots starting.
+
+A run records its endpoint or its ``ATOMS_TAU_BOT`` settings in the saved
+``agent_info.llm_args`` (``run_settings``).
 """
 
 from __future__ import annotations
@@ -44,7 +47,8 @@ import uuid
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
+from urllib.parse import urlsplit, urlunsplit
 
 import aiohttp
 import websockets
@@ -91,6 +95,26 @@ def _free_port() -> int:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         return probe.getsockname()[1]
+
+
+def run_settings(env: Mapping[str, str] | None = None) -> dict:
+    """The agent settings a saved run records (its ``agent_info.llm_args``).
+
+    They reach the adapter as environment variables, so two runs with different
+    agents would otherwise save the same config: a hosted run's endpoint, with
+    any credentials in its URL left out (the endpoint fixes the agent's settings
+    and names its build per call), or a local run's ``ATOMS_TAU_BOT``.
+    """
+    env = os.environ if env is None else env
+    url = env.get("ATOMS_TAU_WS_URL")
+    if url:
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+        if parts.port:
+            host += f":{parts.port}"
+        endpoint = urlunsplit((parts.scheme, host, parts.path, "", ""))
+        return {"endpoint": endpoint, "bot": None}
+    return {"endpoint": None, "bot": json.loads(env.get("ATOMS_TAU_BOT") or "{}")}
 
 
 class PlayedWords:
@@ -597,6 +621,8 @@ class DiscreteTimeAtomsAdapter(DiscreteTimeAdapter):
         available = sum(len(chunk) for chunk, _ in result.agent_audio_chunks)
         if available == 0 or available > self.bytes_per_tick:
             return  # nothing to play, or the tail is buffered anyway
+        if result.agent_audio_chunks[-1][1] != self._utterance_id:
+            return  # the open utterance has no audio yet; an ended one plays out whole
         hold = min(available, self._end_hold_bytes)
         data, item_id = result.agent_audio_chunks.pop()
         # Only this utterance's own bytes are held, never an earlier one's.

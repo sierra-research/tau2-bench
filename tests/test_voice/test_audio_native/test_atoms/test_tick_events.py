@@ -42,3 +42,19 @@ def test_the_held_tail_stays_within_its_utterance(monkeypatch, tmp_path):
     adapter._hold_utterance_end(result)
     assert result.agent_audio_chunks == [(previous, "atoms-1")]
     assert adapter._held_end == [(short_tail, "atoms-2")]
+
+
+def test_an_ended_utterance_plays_out_whole_when_the_next_has_only_words(
+    monkeypatch, tmp_path
+):
+    # One tick carries the end of one utterance and the first word of the next,
+    # before the next one's audio: the ended utterance's tail is not held.
+    adapter = _adapter(monkeypatch, tmp_path)
+    result = _tick(adapter)
+    payload = base64.b64encode(bytes(160)).decode()
+    adapter._process_event(result, {"event": "media", "media": {"payload": payload}})
+    adapter._process_event(result, {"event": "atoms_speech_end"})
+    adapter._process_event(result, {"event": "atoms_word", "text": "Sure"})
+    adapter._hold_utterance_end(result)
+    assert result.agent_audio_chunks == [(bytes(160), "atoms-1")]
+    assert adapter._held_end == []
