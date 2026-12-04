@@ -513,6 +513,8 @@ def get_embeddings_cache() -> EmbeddingsCache:
 
 def warm_kb_cache(
     embedder_configs: Optional[List[Tuple[str, Dict[str, Any]]]] = None,
+    *,
+    documents: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     """Pre-warm the knowledge base cache with documents and embeddings.
 
@@ -523,27 +525,27 @@ def warm_kb_cache(
     Args:
         embedder_configs: List of (embedder_type, embedder_params) tuples to pre-compute.
                          If None, only loads documents without computing embeddings.
+        documents: Documents selected for this run. Passing them bypasses the
+                   process-wide cache of canonical documents.
 
     Returns:
         List of documents (for use in pipelines)
     """
     from tau2.domains.banking_knowledge.environment import get_knowledge_base
+    from tau2.domains.banking_knowledge.retrieval import get_or_create_docs
 
     cache = get_embeddings_cache()
 
-    cached_docs = get_cached_docs()
-    if cached_docs is not None:
-        print(f"✅ Using in-memory cached documents ({len(cached_docs)} docs)")
-        docs = cached_docs
-    else:
-        print("🔄 Loading documents...")
-        knowledge_base = get_knowledge_base()
-        docs = [
-            {"id": doc.id, "text": doc.content, "title": doc.title}
-            for doc in knowledge_base.documents.values()
-        ]
-        set_cached_docs(docs)
-        print(f"✅ Loaded {len(docs)} documents")
+    docs = documents
+    if docs is None:
+        docs = get_cached_docs()
+        if docs is None:
+            print("🔄 Loading documents...")
+            docs = get_or_create_docs(get_knowledge_base())
+            set_cached_docs(docs)
+            print(f"✅ Loaded {len(docs)} documents")
+        else:
+            print(f"✅ Using in-memory cached documents ({len(docs)} docs)")
 
     if embedder_configs:
         for embedder_type, embedder_params in embedder_configs:

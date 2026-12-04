@@ -171,6 +171,20 @@ class BaseRunConfig(RunSettings):
     # ---- Abstract-ish properties (subclasses must override) ----
 
     @model_validator(mode="after")
+    def _validate_knowledge_revision(self) -> "BaseRunConfig":
+        revision = (self.retrieval_config_kwargs or {}).get("knowledge_revision")
+        if revision is not None:
+            from tau2.knowledge.corpus import validate_knowledge_revision
+
+            validate_knowledge_revision(
+                revision,
+                domain=self.domain,
+                language=self.language,
+                benchmark=self.benchmark,
+            )
+        return self
+
+    @model_validator(mode="after")
     def _default_banking_retrieval_config(self) -> "BaseRunConfig":
         """Default retrieval_config to alltools for banking_knowledge."""
         if self.domain == "banking_knowledge" and self.retrieval_config is None:
@@ -293,6 +307,8 @@ class BaseRunConfig(RunSettings):
 
     def validate(self) -> None:
         """Validate executable benchmark conditions before starting providers."""
+        # Released plans attach their benchmark selection after constructing the config.
+        self._validate_knowledge_revision()
         if self.pack_extension is not None and not self.effective_localize_db:
             raise ValueError("pack extensions require a localized language")
         if (

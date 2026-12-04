@@ -22,9 +22,6 @@ from tau2.domains.airline.environment import (
     get_tasks_split as airline_domain_get_tasks_split,
 )
 from tau2.domains.banking_knowledge.environment import (
-    get_environment as knowledge_domain_get_environment,
-)
-from tau2.domains.banking_knowledge.environment import (
     get_tasks as knowledge_domain_get_tasks,
 )
 from tau2.domains.intake.environment import (
@@ -60,6 +57,7 @@ from tau2.domains.telecom.environment import (
     get_tasks_split as telecom_domain_get_tasks_split,
 )
 from tau2.environment.environment import Environment
+from tau2.knowledge.corpus import get_banking_environment
 from tau2.user.user_simulator import DummyUser, UserSimulator
 from tau2.user.user_simulator_base import FullDuplexUser, HalfDuplexUser
 
@@ -349,7 +347,7 @@ try:
         get_task_splits=telecom_domain_get_tasks_split,
     )
 
-    registry.register_domain(knowledge_domain_get_environment, "banking_knowledge")
+    registry.register_domain(get_banking_environment, "banking_knowledge")
     registry.register_tasks(knowledge_domain_get_tasks, "banking_knowledge")
 
     registry.register_domain(intake_get_environment, "intake")
