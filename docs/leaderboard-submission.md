@@ -850,27 +850,114 @@ a provider that wants our keys can still get them. Approvers must still read
 the diff and check that the provider host belongs to the submitter's service,
 and every key the workflow uses should have a low spending cap.
 
-**Setup (repository admin).**
+The environment and its secrets are listed under
+[Workflow environments](#workflow-environments).
 
-1. Create the `reproduce-submission` environment with at least one required
-   reviewer and, under deployment branches, only `main`.
-2. Make `OPENAI_API_KEY` (user simulator and judges) and `ELEVENLABS_API_KEY`
-   (voice user simulator) available as repository or environment secrets.
-3. Add only the provider secrets you need, as secrets of the
-   `reproduce-submission` environment so that no other workflow can read them,
-   under these names:
-   `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`, `DASHSCOPE_API_KEY`,
-   `PHONIC_API_KEY`, `AVARTHA_API_KEY`, `APRIEL_REALTIME_API_KEY`,
-   `APRIEL_REALTIME_BASE_URL`, `APRIEL_CLOUD_AUTH_TOKEN`, `PINE_API_KEY`,
-   `PINE_REALTIME_BASE_URL`, `SMALLEST_API_KEY`, `SMALLEST_WS_URL`,
-   `LAUNA_API_KEY`, `LAUNA_WS_URL`, `OPENROUTER_API_KEY`, `RESIA_API_KEY`,
-   `RESIA_FULLPLEX_BACKEND_MODEL`, `RESIA_FULLPLEX_URL`. Each one reaches the
-   agent as the environment variable of the same name, only when a run names
-   it. The output scan skips names ending in `_URL` or `_MODEL`, because runs
-   may record those settings. To allow a new name, add it to `ALLOWED_EXTRA_SECRETS` in
-   `.github/scripts/reproduce_submission.py` and to the `Run tasks` step env in
-   the workflow. A URL secret must point at the `provider_host` of the run, or
-   the egress block refuses the connection.
+### Upload trajectories with the workflow
+
+The [Upload submission trajectories to S3](../.github/workflows/upload-trajectories.yml)
+workflow copies an approved submission's trajectories from the submitter's
+storage to `s3://sierra-tau-bench-public/submissions/<name>/trajectories/`. It
+is the only place that uses the AWS keys. Start it from the Actions tab (or
+`gh workflow run upload-trajectories.yml -f ...`).
+
+The run has three jobs. Each one blocks network access with
+[harden-runner](https://github.com/step-security/harden-runner) except for the
+hosts it needs:
+
+| Job | What it does | Allowed hosts (besides GitHub's own Actions hosts) |
+|---|---|---|
+| `resolve` | Validates the inputs and works out the source host | `github.com` |
+| `download-and-check` | Downloads into a quarantine folder and runs every check below. Has no AWS keys and no environment. Hands the checked files to the next job as one tar file plus a `sha256sum` manifest (artifact kept 1 day) | `github.com`, `release-assets.githubusercontent.com` (gitleaks release), plus the source: `storage.googleapis.com` for `gs://`; `huggingface.co` and `us.aws.cdn.hf.co` for `hf://`; the URL's own host for `https://` |
+| `upload` | Waits for a required reviewer on the `trajectory-upload` environment. Checks the tar and manifest hashes from the previous job's outputs, unpacks, and checks every file against the manifest; only then gets the AWS keys, checks that the destination is empty, uploads (skipped on a dry run) and checks the uploaded keys and sizes | `github.com`, `sierra-tau-bench-public.s3.us-west-2.amazonaws.com`, `s3.us-west-2.amazonaws.com`, `sts.us-west-2.amazonaws.com`, `sts.amazonaws.com` |
+
+Approve the `upload` job only after reading the `download-and-check` summary.
+A dry run also needs the approval, because the empty-destination check uses the
+AWS keys. An `https://` source must not redirect to another host, and a
+Hugging Face dataset whose files are served from a CDN host other than
+`us.aws.cdn.hf.co` fails at download with a blocked connection; add the host
+to `SOURCE_ENDPOINTS` in
+[`upload_trajectories.py`](../.github/scripts/upload_trajectories.py) if that
+happens.
+
+[Sync Submissions to S3](../.github/workflows/sync-submissions-s3.yml) uses the
+same environment, so the metadata sync after each push to `main` also waits
+for a reviewer to approve it. It blocks network access with the same S3 and
+STS allowlist as the `upload` job. The environment allows only `main`, so start
+the upload workflow from `main`. See
+[Workflow environments](#workflow-environments).
+
+| Input | Value |
+|---|---|
+| `submission_name` | Submission folder name, e.g. `fullplex-1_resia_2026-11-18` |
+| `source` | `gs://<bucket>/<prefix>` (public), `hf://datasets/<org>/<name>[/path]` (public), or an `https://` URL to a `.tar.gz`, `.tgz` or `.zip`. Inputs show in the public run log, so do not pass a URL that has a token in it |
+| `source_subdir` | Folder in the source that becomes `trajectories/` (default `trajectories`; `.` for the source root, e.g. a 2.0 matrix root) |
+| `checksums_file` | Optional `sha256sum` file in the source, e.g. `SHA256SUMS`; paths in it are relative to its own folder |
+| `layout` | `auto` (default): `matrix` when `benchmark-frame.json` is present, else `as-is`. `matrix` maps `<language>-<domain>/` cells to `<language>/<domain>/` |
+| `dry_run` | Default `true`: run every check and print the plan without writing to S3 |
+
+The run fails, naming the file and the reason, when any of these is true:
+
+- a file does not match `checksums_file`, or a file is missing from it or not listed in it;
+- the source has a symlink, hard link, device file or a path outside the folder;
+- a file type is not `.json`, `.jsonl`, `.wav`, `.mp3`, `.flac`, `.ogg`, `.opus`,
+  `*_labels.txt` (tau2's audio label tracks), a top-level `README.md` or the checksums file
+  (remove `task.log` files from `--verbose-logs` runs before uploading);
+- a top-level entry is empty or is not a domain folder or per-domain JSON file;
+- gitleaks or the key-shape scan (`sk-`, `AKIA`, `ASIA`, `xi-api-key`, `Bearer`,
+  private keys) finds a possible secret (values are redacted);
+- the destination prefix already has objects (the workflow never overwrites).
+
+Run it with `dry_run: true` first, then again with `dry_run: false`. Examples:
+
+```bash
+gh workflow run upload-trajectories.yml \
+  -f submission_name=fullplex-1_resia_2026-11-18 \
+  -f source=gs://resia-tau2-voice-trajectories/fullplex-1_resia_2026-11-18 \
+  -f checksums_file=SHA256SUMS -f dry_run=true
+
+gh workflow run upload-trajectories.yml \
+  -f submission_name=<name> \
+  -f source=hf://datasets/smallestai/tau-voice-hydra-1.1-2026-11-23 -f dry_run=true
+```
+
+The job summaries list the source host, the allowlist, the destination, the
+file count, the total size and the checks that passed. The workflow uploads trajectories only: for a 2.0 package,
+still set `trajectories` in `benchmark-metadata.json` and upload the package
+files as `review_submission.py --upload` does.
+
+### Workflow environments
+
+Both maintainer workflows get their secrets from a GitHub environment
+(Settings → Environments). Both environments exist, each with the required
+reviewers `soham-sierra` and `zyteka` and deployment branches limited to
+`main`. Every job that uses one waits for a reviewer to approve it.
+
+**`reproduce-submission`** ([Reproduce a sample](#reproduce-a-sample)):
+
+- `OPENAI_API_KEY` (user simulator and judges) and `ELEVENLABS_API_KEY` (voice
+  user simulator), as repository or environment secrets.
+- Provider secrets: add only the ones you need, as secrets of this
+  environment so that no other workflow can read them, under these names:
+  `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`, `DASHSCOPE_API_KEY`,
+  `PHONIC_API_KEY`, `AVARTHA_API_KEY`, `APRIEL_REALTIME_API_KEY`,
+  `APRIEL_REALTIME_BASE_URL`, `APRIEL_CLOUD_AUTH_TOKEN`, `PINE_API_KEY`,
+  `PINE_REALTIME_BASE_URL`, `SMALLEST_API_KEY`, `SMALLEST_WS_URL`,
+  `LAUNA_API_KEY`, `LAUNA_WS_URL`, `OPENROUTER_API_KEY`, `RESIA_API_KEY`,
+  `RESIA_FULLPLEX_BACKEND_MODEL`, `RESIA_FULLPLEX_URL`. Each one reaches the
+  agent as the environment variable of the same name, only when a run names
+  it. The output scan skips names ending in `_URL` or `_MODEL`, because runs
+  may record those settings. To allow a new name, add it to `ALLOWED_EXTRA_SECRETS` in
+  `.github/scripts/reproduce_submission.py` and to the `Run tasks` step env in
+  the workflow. A URL secret must point at the `provider_host` of the run, or
+  the egress block refuses the connection.
+
+**`trajectory-upload`** ([Upload trajectories](#upload-trajectories-with-the-workflow)
+and [Sync Submissions to S3](../.github/workflows/sync-submissions-s3.yml)):
+
+- `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, as environment secrets only.
+  Keep no repository-level secrets with these names, so no other workflow can
+  read the keys.
 
 ## Questions?
 
