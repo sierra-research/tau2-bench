@@ -61,6 +61,78 @@ ALLOWED_EXTRA_SECRETS = (
     "RESIA_FULLPLEX_BACKEND_MODEL",
     "RESIA_FULLPLEX_URL",
 )
+# Generic environment secrets the owner overwrites for each new submission, so
+# a new adapter's env var names need no workflow change. A run maps a slot to
+# the name the adapter reads with secret_map (TARGET=SUBMISSION_SECRET_N); the
+# agent sees the value only under that name. Each slot must also have a
+# matching line in the run step's env in reproduce-submission.yml.
+SECRET_SLOTS = tuple(f"SUBMISSION_SECRET_{n}" for n in range(1, 5))
+ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
+# secret_map targets that would replace our own keys or change how the
+# runtime, Python, uv, LiteLLM, TLS or networking behaves.
+RESERVED_TARGETS = frozenset(
+    {
+        *BASE_SECRETS,
+        *VOICE_SECRETS,
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "PWD",
+        "TMPDIR",
+        "TMP",
+        "TEMP",
+        "TERM",
+        "TZ",
+        "LANG",
+        "LANGUAGE",
+        "IFS",
+        "ENV",
+        "BASH_ENV",
+        "CDPATH",
+        "PS4",
+        "CI",
+        "VIRTUAL_ENV",
+        "REQUESTS_CA_BUNDLE",
+        "CURL_CA_BUNDLE",
+        "WEBSOCKET_CLIENT_CA_BUNDLE",
+        "NODE_OPTIONS",
+        "NODE_EXTRA_CA_CERTS",
+        "GLIBC_TUNABLES",
+        "GCONV_PATH",
+        "LOCPATH",
+        "NLSPATH",
+        "HOSTALIASES",
+        "LOCALDOMAIN",
+        "RES_OPTIONS",
+        "PLAN",
+        "CODE_DIR",
+        "OUT_DIR",
+    }
+)
+RESERVED_TARGET_PREFIXES = (
+    "PYTHON",
+    "LD_",
+    "DYLD_",
+    "UV_",
+    "PIP_",
+    "LITELLM_",
+    "GITHUB_",
+    "RUNNER_",
+    "ACTIONS_",
+    "GIT_",
+    "SSL_",
+    "OPENSSL_",
+    "GRPC_",
+    "LC_",
+    "XDG_",
+    "MALLOC_",
+    "BASH_FUNC_",
+    "SUBMISSION_SECRET_",
+)
+# Catches HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY and the like.
+RESERVED_TARGET_SUFFIXES = ("_PROXY",)
 # Endpoint and model settings, not credentials: runs may record them, so the
 # output scan skips them.
 NOT_SCANNED_SUFFIXES = ("_URL", "_MODEL")
@@ -130,6 +202,48 @@ def split_list(value: str) -> list[str]:
     return [item for item in re.split(r"[\s,]+", value.strip()) if item]
 
 
+def parse_secret_map(value: str, requested: list[str]) -> dict[str, str]:
+    """Parse ``TARGET=SUBMISSION_SECRET_N`` pairs into {target: slot}.
+
+    ``requested`` holds the allowlisted names from the ``secrets`` input, which
+    a target may not shadow. Only names are handled here, never values.
+    """
+    mapping: dict[str, str] = {}
+    used_slots: set[str] = set()
+    for item in split_list(value):
+        target, sep, slot = item.partition("=")
+        if not sep or not target or not slot:
+            raise InputError(
+                f"secret_map entry {item!r} must be TARGET_NAME=SUBMISSION_SECRET_N"
+            )
+        if slot not in SECRET_SLOTS:
+            raise InputError(
+                f"secret_map slot {slot!r} is not one of {', '.join(SECRET_SLOTS)}"
+            )
+        if not ENV_NAME_RE.fullmatch(target):
+            raise InputError(
+                f"secret_map target {target!r} must match {ENV_NAME_RE.pattern}"
+            )
+        upper = target.upper()
+        if (
+            upper in RESERVED_TARGETS
+            or upper.startswith(RESERVED_TARGET_PREFIXES)
+            or upper.endswith(RESERVED_TARGET_SUFFIXES)
+        ):
+            raise InputError(f"secret_map target {target} is a reserved name")
+        if target in requested:
+            raise InputError(
+                f"secret_map target {target} is also requested in secrets; use one"
+            )
+        if target in mapping:
+            raise InputError(f"secret_map target {target} appears more than once")
+        if slot in used_slots:
+            raise InputError(f"secret_map uses {slot} more than once")
+        mapping[target] = slot
+        used_slots.add(slot)
+    return dict(sorted(mapping.items()))
+
+
 def submission_name(value: str) -> str:
     name = value.strip().removeprefix(SUBMISSIONS_PREFIX).strip("/")
     if not NAME_RE.fullmatch(name) or ".." in name:
@@ -185,6 +299,7 @@ def resolve() -> dict:
             f"Allowed: {', '.join(ALLOWED_EXTRA_SECRETS)}"
         )
     secrets = sorted(set(secrets))
+    secret_map = parse_secret_map(env.get("INPUT_SECRET_MAP", ""), secrets)
 
     llm_args_input = env.get("INPUT_AGENT_LLM_ARGS", "").strip()
     llm_args = None
@@ -366,6 +481,10 @@ def resolve() -> dict:
         "task_ids": task_ids,
         "argv": argv,
         "secrets": secrets,
+        # {target env var: slot}; secret_slots lets the workflow pass only the
+        # mapped slots to the run step.
+        "secret_map": secret_map,
+        "secret_slots": sorted(secret_map.values()),
         "provider_host": host,
         "trajectory_file": (submission.get("trajectory_files") or {}).get(domain),
         "submitted_user_simulator": methodology.get("user_simulator"),
@@ -387,10 +506,20 @@ def cmd_resolve() -> int:
     return 0
 
 
+def secret_map_text(plan: dict) -> str:
+    pairs = (plan.get("secret_map") or {}).items()
+    return ", ".join(md(f"{target}={slot}") for target, slot in pairs) or "none"
+
+
 def plan_lines(plan: dict, title: str) -> list[str]:
     pr = f"#{plan['pr']}" if plan["pr"] else "none (merged submission)"
     secrets = ", ".join(
-        [*BASE_SECRETS, *(VOICE_SECRETS if plan["voice"] else ()), *plan["secrets"]]
+        [
+            *BASE_SECRETS,
+            *(VOICE_SECRETS if plan["voice"] else ()),
+            *plan["secrets"],
+            *(plan.get("secret_map") or {}),
+        ]
     )
     lines = [
         f"## {title}",
@@ -401,6 +530,7 @@ def plan_lines(plan: dict, title: str) -> list[str]:
         f"| PR | {pr} |",
         f"| PR head SHA | {md(plan['pr_head'] or '-')} |",
         f"| Provider host (egress allowed) | {md(plan['provider_host'])} |",
+        f"| Secret slot map | {secret_map_text(plan)} |",
         f"| Code that runs | {md(plan['code_sha'])} ({plan['code_source']}) |",
         f"| Files changed outside submissions/ | {plan['code_changes']} |",
         f"| Benchmark / domain | {plan['benchmark']} / {plan['domain']} |",
@@ -425,7 +555,9 @@ def cmd_run() -> int:
     code_dir = Path(os.environ["CODE_DIR"])
     out_dir = Path(os.environ["OUT_DIR"])
     names = [*BASE_SECRETS, *(VOICE_SECRETS if plan["voice"] else ()), *plan["secrets"]]
+    secret_map: dict[str, str] = plan.get("secret_map") or {}
     missing = [name for name in names if not os.environ.get(name)]
+    missing += [slot for slot in secret_map.values() if not os.environ.get(slot)]
     if missing:
         print(f"::error::secrets not set in the environment: {', '.join(missing)}")
         return 1
@@ -434,17 +566,27 @@ def cmd_run() -> int:
         print(f"::error::checkout is at {head}, expected {plan['code_sha']}")
         return 1
 
+    # Mapped slots reach the agent only under their target names, with the
+    # value copied unchanged so GitHub's log masking still matches it.
+    child_env = {k: v for k, v in os.environ.items() if k not in SECRET_SLOTS}
+    for target, slot in secret_map.items():
+        child_env[target] = os.environ[slot]
+
     # The install job built the venv; this job has no network for uv.
     tau2 = str(code_dir / ".venv" / "bin" / "tau2")
     argv = [tau2, *plan["argv"][1:], "--save-to", str(out_dir)]
     print("Running:", shlex.join(argv), flush=True)
-    status = subprocess.run(argv, cwd=code_dir).returncode
+    status = subprocess.run(argv, cwd=code_dir, env=child_env).returncode
 
     # Remove the output if any secret value ended up in it.
+    scanned = [
+        *((name, os.environ[name]) for name in names),
+        *((target, os.environ[slot]) for target, slot in secret_map.items()),
+    ]
     values = [
-        os.environ[name].encode()
-        for name in names
-        if len(os.environ[name]) >= 8 and not name.endswith(NOT_SCANNED_SUFFIXES)
+        value.encode()
+        for name, value in scanned
+        if len(value) >= 8 and not name.endswith(NOT_SCANNED_SUFFIXES)
     ]
     leaked = []
     for path in sorted(p for p in out_dir.rglob("*") if p.is_file()):
