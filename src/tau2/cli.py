@@ -3,7 +3,6 @@ import json
 
 from tau2.config import (
     DEFAULT_AGENT_IMPLEMENTATION,
-    DEFAULT_AUDIO_NATIVE_MODELS,
     DEFAULT_AUDIO_NATIVE_PROVIDER,
     DEFAULT_CHANNEL_EFFECTS_MODE,
     DEFAULT_ELICITATION_LLM_ARGS_USER,
@@ -38,6 +37,7 @@ from tau2.config import (
     DEFAULT_WAIT_TO_RESPOND_THRESHOLD_SELF_SECONDS,
     DEFAULT_YIELD_THRESHOLD_WHEN_INTERRUPTED_SECONDS,
     DEFAULT_YIELD_THRESHOLD_WHEN_INTERRUPTING_SECONDS,
+    resolve_audio_native_model,
 )
 from tau2.data_model.cascaded import CascadedConfigRequest
 from tau2.data_model.persona import PersonaConfig
@@ -51,6 +51,17 @@ from tau2.voice.audio_native.avartha_pipecat.config import AvarthaPipecatConfig
 
 def get_all_retrieval_config_names():
     return get_all_variant_names()
+
+
+def _effective_live_config(args):
+    if args.live_config is None and args.audio_native_provider == "resia_fullplex":
+        from tau2.data_model.live_config import LiveConfig
+        from tau2.voice.audio_native.resia_fullplex.provider import (
+            resolve_backend_model,
+        )
+
+        return LiveConfig(backend_model=resolve_backend_model())
+    return args.live_config
 
 
 def add_run_args(parser):
@@ -280,8 +291,11 @@ def add_run_args(parser):
             "avartha_pipecat",
             "atoms",
             "phonic",
+            "apriel",
+            "smallest",
             "livekit",
             "launa",
+            "resia_fullplex",
         ],
         default=DEFAULT_AUDIO_NATIVE_PROVIDER,
         help=f"Audio native API provider. Default is '{DEFAULT_AUDIO_NATIVE_PROVIDER}'.",
@@ -737,11 +751,9 @@ def main():
         audio_native_config = None
         if args.audio_native:
             # Resolve model based on provider if not specified
-            audio_native_model = args.audio_native_model
-            if audio_native_model is None:
-                audio_native_model = DEFAULT_AUDIO_NATIVE_MODELS[
-                    args.audio_native_provider
-                ]
+            audio_native_model = resolve_audio_native_model(
+                args.audio_native_provider, args.audio_native_model
+            )
 
             avartha_config = None
             if args.audio_native_provider == "avartha_pipecat":
@@ -774,7 +786,7 @@ def main():
                 ),
                 reasoning_effort=args.reasoning_effort,
                 **({"voice": args.voice} if args.voice is not None else {}),
-                live_config=args.live_config,
+                live_config=_effective_live_config(args),
                 realtime_generation=args.realtime_generation,
                 # Timing
                 tick_duration_seconds=args.tick_duration,

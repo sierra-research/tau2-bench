@@ -40,6 +40,7 @@ from tau2.config import (
     DEFAULT_WAIT_TO_RESPOND_THRESHOLD_SELF_SECONDS,
     DEFAULT_YIELD_THRESHOLD_WHEN_INTERRUPTED_SECONDS,
     DEFAULT_YIELD_THRESHOLD_WHEN_INTERRUPTING_SECONDS,
+    resolve_audio_native_model,
 )
 from tau2.data_model.cascaded import CascadedConfig, CascadedConfigRequest
 from tau2.data_model.elicitation import (
@@ -59,6 +60,18 @@ class AudioNativeConfig(BaseModel):
     """
 
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def resolve_apriel_model(cls, value):
+        """Freeze Apriel's effective model into the saved run configuration."""
+        if (
+            isinstance(value, dict)
+            and value.get("provider") == "apriel"
+            and value.get("model") is None
+        ):
+            return {**value, "model": resolve_audio_native_model("apriel")}
+        return value
 
     @model_validator(mode="before")
     @classmethod
@@ -92,11 +105,14 @@ class AudioNativeConfig(BaseModel):
         "avartha_pipecat",
         "atoms",
         "phonic",
+        "apriel",
+        "smallest",
         "livekit",
         "launa",
+        "resia_fullplex",
     ] = Field(
         default=DEFAULT_AUDIO_NATIVE_PROVIDER,
-        description="Audio native API provider: 'openai' (OpenAI Realtime), 'openai_live' (OpenAI Live), 'gemini' (Gemini Live), 'xai' (xAI Grok Voice Agent), 'nova' (Amazon Nova Sonic), 'qwen' (Alibaba Qwen Omni), 'avartha_pipecat' (hosted Avartha agent over Pipecat SmallWebRTC), 'phonic' (Phonic 1), 'launa' (Salesforce Launa), or 'livekit' (LiveKit cascaded STT→LLM→TTS)",
+        description="Audio native API provider: 'openai' (OpenAI Realtime), 'openai_live' (OpenAI Live), 'gemini' (Gemini Live), 'xai' (xAI Grok Voice Agent), 'nova' (Amazon Nova Sonic), 'qwen' (Alibaba Qwen Omni), 'avartha_pipecat' (hosted Avartha agent over Pipecat SmallWebRTC), 'phonic' (Phonic 1), 'apriel' (Apriel Voice realtime), 'smallest' (Smallest AI Hydra), 'launa' (Salesforce Launa), 'resia_fullplex' (Resia Fullplex 1), or 'livekit' (LiveKit cascaded STT→LLM→TTS)",
     )
 
     transcription_language: Optional[str] = Field(
@@ -148,8 +164,8 @@ class AudioNativeConfig(BaseModel):
     realtime_generation: Optional[bool] = Field(
         default=None,
         description="Whether user LLM and TTS generation run without blocking audio ticks. "
-        "Defaults to enabled for openai_live and avartha_pipecat and disabled for "
-        "other providers.",
+        "Defaults to enabled for openai_live, avartha_pipecat, and resia_fullplex "
+        "and disabled for other providers.",
     )
 
     @property
@@ -157,13 +173,19 @@ class AudioNativeConfig(BaseModel):
         """Resolve the provider-aware default for real-time user generation."""
         if self.realtime_generation is not None:
             return self.realtime_generation
-        return self.provider in ("openai_live", "avartha_pipecat", "atoms")
+        return self.provider in ("openai_live", "avartha_pipecat", "resia_fullplex", "atoms")
 
     @model_validator(mode="after")
     def validate_live_config(self):
-        if (self.provider == "openai_live") != (self.live_config is not None):
+        if self.provider == "openai_live" and self.live_config is None:
+            raise ValueError("live_config is required for openai_live")
+        if self.live_config is not None and self.provider not in (
+            "openai_live",
+            "resia_fullplex",
+        ):
             raise ValueError(
-                "live_config is required for openai_live and only valid for that provider"
+                "live_config is required for openai_live and only valid for "
+                "openai_live and resia_fullplex"
             )
         return self
 
