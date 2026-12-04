@@ -850,27 +850,8 @@ a provider that wants our keys can still get them. Approvers must still read
 the diff and check that the provider host belongs to the submitter's service,
 and every key the workflow uses should have a low spending cap.
 
-**Setup (repository admin).**
-
-1. Create the `reproduce-submission` environment with at least one required
-   reviewer and, under deployment branches, only `main`.
-2. Make `OPENAI_API_KEY` (user simulator and judges) and `ELEVENLABS_API_KEY`
-   (voice user simulator) available as repository or environment secrets.
-3. Add only the provider secrets you need, as secrets of the
-   `reproduce-submission` environment so that no other workflow can read them,
-   under these names:
-   `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`, `DASHSCOPE_API_KEY`,
-   `PHONIC_API_KEY`, `AVARTHA_API_KEY`, `APRIEL_REALTIME_API_KEY`,
-   `APRIEL_REALTIME_BASE_URL`, `APRIEL_CLOUD_AUTH_TOKEN`, `PINE_API_KEY`,
-   `PINE_REALTIME_BASE_URL`, `SMALLEST_API_KEY`, `SMALLEST_WS_URL`,
-   `LAUNA_API_KEY`, `LAUNA_WS_URL`, `OPENROUTER_API_KEY`, `RESIA_API_KEY`,
-   `RESIA_FULLPLEX_BACKEND_MODEL`, `RESIA_FULLPLEX_URL`. Each one reaches the
-   agent as the environment variable of the same name, only when a run names
-   it. The output scan skips names ending in `_URL` or `_MODEL`, because runs
-   may record those settings. To allow a new name, add it to `ALLOWED_EXTRA_SECRETS` in
-   `.github/scripts/reproduce_submission.py` and to the `Run tasks` step env in
-   the workflow. A URL secret must point at the `provider_host` of the run, or
-   the egress block refuses the connection.
+The environment and its secrets are listed under
+[Workflow environments](#workflow-environments).
 
 ### Upload trajectories with the workflow
 
@@ -899,20 +880,12 @@ to `SOURCE_ENDPOINTS` in
 [`upload_trajectories.py`](../.github/scripts/upload_trajectories.py) if that
 happens.
 
-One-time setup by a repo admin (Settings → Environments):
-
-1. Create the `trajectory-upload` environment.
-2. Add the required reviewers `soham-sierra` and `zyteka`.
-3. Set deployment branches to `main` only.
-4. Add the environment secrets `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`,
-   then delete the repository-level secrets with the same names, so no other
-   workflow can read the keys.
-
 [Sync Submissions to S3](../.github/workflows/sync-submissions-s3.yml) uses the
 same environment, so the metadata sync after each push to `main` also waits
 for a reviewer to approve it. It blocks network access with the same S3 and
-STS allowlist as the `upload` job. Because of the branch rule, start the upload
-workflow from `main`.
+STS allowlist as the `upload` job. The environment allows only `main`, so start
+the upload workflow from `main`. See
+[Workflow environments](#workflow-environments).
 
 | Input | Value |
 |---|---|
@@ -952,6 +925,39 @@ The job summaries list the source host, the allowlist, the destination, the
 file count, the total size and the checks that passed. The workflow uploads trajectories only: for a 2.0 package,
 still set `trajectories` in `benchmark-metadata.json` and upload the package
 files as `review_submission.py --upload` does.
+
+### Workflow environments
+
+Both maintainer workflows get their secrets from a GitHub environment
+(Settings → Environments). Both environments exist, each with the required
+reviewers `soham-sierra` and `zyteka` and deployment branches limited to
+`main`. Every job that uses one waits for a reviewer to approve it.
+
+**`reproduce-submission`** ([Reproduce a sample](#reproduce-a-sample)):
+
+- `OPENAI_API_KEY` (user simulator and judges) and `ELEVENLABS_API_KEY` (voice
+  user simulator), as repository or environment secrets.
+- Provider secrets: add only the ones you need, as secrets of this
+  environment so that no other workflow can read them, under these names:
+  `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`, `DASHSCOPE_API_KEY`,
+  `PHONIC_API_KEY`, `AVARTHA_API_KEY`, `APRIEL_REALTIME_API_KEY`,
+  `APRIEL_REALTIME_BASE_URL`, `APRIEL_CLOUD_AUTH_TOKEN`, `PINE_API_KEY`,
+  `PINE_REALTIME_BASE_URL`, `SMALLEST_API_KEY`, `SMALLEST_WS_URL`,
+  `LAUNA_API_KEY`, `LAUNA_WS_URL`, `OPENROUTER_API_KEY`, `RESIA_API_KEY`,
+  `RESIA_FULLPLEX_BACKEND_MODEL`, `RESIA_FULLPLEX_URL`. Each one reaches the
+  agent as the environment variable of the same name, only when a run names
+  it. The output scan skips names ending in `_URL` or `_MODEL`, because runs
+  may record those settings. To allow a new name, add it to `ALLOWED_EXTRA_SECRETS` in
+  `.github/scripts/reproduce_submission.py` and to the `Run tasks` step env in
+  the workflow. A URL secret must point at the `provider_host` of the run, or
+  the egress block refuses the connection.
+
+**`trajectory-upload`** ([Upload trajectories](#upload-trajectories-with-the-workflow)
+and [Sync Submissions to S3](../.github/workflows/sync-submissions-s3.yml)):
+
+- `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, as environment secrets only.
+  Keep no repository-level secrets with these names, so no other workflow can
+  read the keys.
 
 ## Questions?
 
