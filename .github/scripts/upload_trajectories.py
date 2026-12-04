@@ -457,24 +457,29 @@ def extract_archive(
     archive: Path, kind: str, dest: Path, max_bytes: int, max_files: int
 ):
     """Extract regular files and directories only, after checking every member."""
-    total = 0
+    declared = 0
+    written = 0
     count = 0
 
     def add(size: int) -> None:
-        nonlocal total, count
-        total += size
+        # Early check on the sizes the archive claims; write() enforces the
+        # same limit on the bytes actually extracted.
+        nonlocal declared, count
+        declared += size
         count += 1
-        if total > max_bytes or count > max_files:
+        if declared > max_bytes or count > max_files:
             raise CheckError("archive is larger than the size or file-count limit")
 
     def write(rel: str, stream) -> None:
+        nonlocal written
         fd = open_new_file(dest / rel)
-        written = 0
         try:
             while chunk := stream.read(1 << 20):
                 written += len(chunk)
                 if written > max_bytes:
-                    raise CheckError(f"{safe_text(rel)}: larger than the size limit")
+                    raise CheckError(
+                        f"{safe_text(rel)}: archive is larger than the size limit"
+                    )
                 os.write(fd, chunk)
         finally:
             os.close(fd)
@@ -534,7 +539,7 @@ def extract_archive(
                 if stream is None:
                     raise CheckError(f"{safe_text(rel)}: cannot read archive member")
                 write(rel, stream)
-    say(f"Extracted {count} files, {total} bytes")
+    say(f"Extracted {count} files, {written} bytes")
 
 
 def fetch_https(src: dict, dest: Path, args) -> None:
@@ -787,6 +792,7 @@ def run_gitleaks(gitleaks: str, upload: Path, text_files: list[str]) -> None:
     """Run gitleaks on a hard-linked view that holds only the text files."""
     with tempfile.TemporaryDirectory(prefix="gitleaks-view-") as tmp:
         view = Path(tmp) / "view"
+        view.mkdir()
         for rel in text_files:
             target = view / rel
             target.parent.mkdir(parents=True, exist_ok=True)

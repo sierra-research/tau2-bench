@@ -305,7 +305,10 @@ jobs:
           echo "${MANIFEST_SHA256}  ${manifest}" | sha256sum --check --strict
           echo "${TAR_SHA256}  ${src_dir}/trajectories.tar" | sha256sum --check --strict
           # Only regular files and folders may be in the tar.
-          if tar -tvf "$src_dir/trajectories.tar" | cut -c1 | grep -qv '^[-d]$'; then
+          # List to a file first: with pipefail, grep -q closing the pipe early
+          # could make tar fail with SIGPIPE and skip this check.
+          tar -tvf "$src_dir/trajectories.tar" > "$RUNNER_TEMP/tar-listing.txt"
+          if cut -c1 "$RUNNER_TEMP/tar-listing.txt" | grep -v '^[-d]$' > /dev/null; then
             echo "::error::handoff tar has an entry that is not a regular file or folder"
             exit 1
           fi
