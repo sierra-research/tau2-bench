@@ -50,6 +50,10 @@ on:
         description: "Names of extra provider secrets the agent needs, from the allowlist in .github/scripts/reproduce_submission.py. Never values."
         required: false
         type: string
+      secret_map:
+        description: "Map generic slots to the env var names the agent reads, as TARGET_NAME=SUBMISSION_SECRET_N separated by spaces or commas (N is 1-4). Names only, never values."
+        required: false
+        type: string
       provider_host:
         description: "Hostname the agent connects to, allowed through the egress block (default: the provider's known host, e.g. api.resia.ai for resia_fullplex). Hostname only."
         required: false
@@ -84,6 +88,7 @@ jobs:
           INPUT_MODEL: ${{ inputs.model }}
           INPUT_AGENT_LLM_ARGS: ${{ inputs.agent_llm_args }}
           INPUT_SECRETS: ${{ inputs.secrets }}
+          INPUT_SECRET_MAP: ${{ inputs.secret_map }}
           INPUT_PROVIDER_HOST: ${{ inputs.provider_host }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: python3 .github/scripts/reproduce_submission.py resolve
@@ -205,8 +210,10 @@ jobs:
       - name: Unpack the bundle
         run: tar -xzf bundle.tgz && rm bundle.tgz
 
-      # The only step with secrets. Unrequested allowlisted secrets resolve to
-      # empty strings. Keep this list equal to ALLOWED_EXTRA_SECRETS.
+      # The only step with secrets. Unrequested allowlisted secrets and
+      # unmapped slots resolve to empty strings. Keep this list equal to
+      # ALLOWED_EXTRA_SECRETS and SECRET_SLOTS. The script passes each mapped
+      # slot to the agent only under its secret_map target name.
       - name: Run tasks
         env:
           LD_LIBRARY_PATH: ${{ github.workspace }}/syslib
@@ -232,6 +239,10 @@ jobs:
           RESIA_API_KEY: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'RESIA_API_KEY') && secrets.RESIA_API_KEY || '' }}
           RESIA_FULLPLEX_BACKEND_MODEL: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'RESIA_FULLPLEX_BACKEND_MODEL') && secrets.RESIA_FULLPLEX_BACKEND_MODEL || '' }}
           RESIA_FULLPLEX_URL: ${{ contains(fromJSON(needs.resolve.outputs.plan).secrets, 'RESIA_FULLPLEX_URL') && secrets.RESIA_FULLPLEX_URL || '' }}
+          SUBMISSION_SECRET_1: ${{ contains(fromJSON(needs.resolve.outputs.plan).secret_slots, 'SUBMISSION_SECRET_1') && secrets.SUBMISSION_SECRET_1 || '' }}
+          SUBMISSION_SECRET_2: ${{ contains(fromJSON(needs.resolve.outputs.plan).secret_slots, 'SUBMISSION_SECRET_2') && secrets.SUBMISSION_SECRET_2 || '' }}
+          SUBMISSION_SECRET_3: ${{ contains(fromJSON(needs.resolve.outputs.plan).secret_slots, 'SUBMISSION_SECRET_3') && secrets.SUBMISSION_SECRET_3 || '' }}
+          SUBMISSION_SECRET_4: ${{ contains(fromJSON(needs.resolve.outputs.plan).secret_slots, 'SUBMISSION_SECRET_4') && secrets.SUBMISSION_SECRET_4 || '' }}
         run: python3 trusted/reproduce_submission.py run
 
       - name: Upload results

@@ -811,7 +811,41 @@ gh workflow run reproduce-submission.yml -f submission=123 -f benchmark=voice-v1
 | `model` | voice-v1: `--audio-native-model` (default: `voice_config.model`). text: `--agent-llm` (required) |
 | `agent_llm_args` | text only: JSON object for `--agent-llm-args` |
 | `secrets` | Names of extra provider secrets the agent needs (see below). Never values |
+| `secret_map` | Generic secret slots to pass under the names the agent reads, as `TARGET_NAME=SUBMISSION_SECRET_N` separated by spaces or commas (`N` is 1 to 4). Names only, never values. See [Secrets for a new provider](#secrets-for-a-new-provider) |
 | `provider_host` | Hostname the agent may connect to, such as `api.resia.ai`. No scheme, port, wildcard or IP address. Default: the known host of the provider or model (for example `api.resia.ai` for `resia_fullplex`); required when there is none |
+
+#### Secrets for a new provider
+
+Most new voice submissions bring an adapter that reads its own environment
+variables. Instead of adding each name to the workflow, use the four generic
+slots `SUBMISSION_SECRET_1` to `SUBMISSION_SECRET_4` in the
+`reproduce-submission` environment. Overwrite them for each new submission,
+then map each one to the name the adapter reads. For example, the Atoms
+adapter reads `ATOMS_TAU_WS_URL` and `ATOMS_TAU_API_KEY`:
+
+```bash
+gh secret set SUBMISSION_SECRET_1 --env reproduce-submission -R sierra-research/tau2-bench
+gh secret set SUBMISSION_SECRET_2 --env reproduce-submission -R sierra-research/tau2-bench
+gh workflow run reproduce-submission.yml -R sierra-research/tau2-bench \
+  -f submission=809 -f benchmark=voice-v1 -f domain=airline -f task_ids="0 3 7 12" \
+  -f agent=atoms -f provider_host=<host> \
+  -f secret_map="ATOMS_TAU_WS_URL=SUBMISSION_SECRET_1 ATOMS_TAU_API_KEY=SUBMISSION_SECRET_2"
+```
+
+`gh secret set` prompts for the value, so it does not go into your shell
+history. The agent gets a mapped slot only under its target name, only in the
+`Run tasks` step, and only when the run maps it; unmapped slots are empty. The
+`resolve` job rejects a map whose target is not a valid name
+(`^[A-Z][A-Z0-9_]*$`), appears twice, is also requested in `secrets`, or is a
+reserved name: `OPENAI_API_KEY`, `ELEVENLABS_API_KEY`, and names that change how
+the runner, Python, uv, LiteLLM, TLS or proxies behave (for example `PATH`,
+`HOME`, `PYTHON*`, `LD_*`, `UV_*`, `VIRTUAL_ENV`, `LITELLM_*`, `GITHUB_*`,
+`RUNNER_*`, `ACTIONS_*`, `SSL_*`, `REQUESTS_CA_BUNDLE`, `*_PROXY`; the full list
+is `RESERVED_TARGETS` in `.github/scripts/reproduce_submission.py`). Each slot
+can be used once per run. The `resolve` summary shows the map next to the
+provider host: check both before approving, and check that each slot holds the
+value for this submission. The output scan covers mapped values and skips
+targets ending in `_URL` or `_MODEL`, as for named secrets.
 
 The code that runs is the PR head, or the dispatch ref for a merged voice
 submission. 1.x text runs use the `v1.0.1` tag unless the PR changes files
@@ -823,8 +857,8 @@ English pack's reviewed versions, so the workflow refuses those IDs (listed in
 `data/tau2/multilingual/en/<domain>_tasks_en.json`).
 
 The `resolve` job checks the inputs and pins the commit. Its job summary shows
-the PR head SHA, the provider host, the commit that will run, the command and
-the secrets it will get. `install` then builds the environment with access to
+the PR head SHA, the provider host, the secret slot map, the commit that will
+run, the command and the secrets it will get. `install` then builds the environment with access to
 GitHub, PyPI and the Ubuntu mirrors and no secrets. It does not wait for
 approval, because it holds no secrets and only users with write access can
 dispatch the workflow. `reproduce` waits for one approval per run, then runs the tasks with the secrets
@@ -947,10 +981,18 @@ reviewers `soham-sierra` and `zyteka` and deployment branches limited to
   `RESIA_FULLPLEX_BACKEND_MODEL`, `RESIA_FULLPLEX_URL`. Each one reaches the
   agent as the environment variable of the same name, only when a run names
   it. The output scan skips names ending in `_URL` or `_MODEL`, because runs
-  may record those settings. To allow a new name, add it to `ALLOWED_EXTRA_SECRETS` in
+  may record those settings. A new provider usually needs no new name: use
+  the generic slots below. To allow a permanent new name, add it to `ALLOWED_EXTRA_SECRETS` in
   `.github/scripts/reproduce_submission.py` and to the `Run tasks` step env in
   the workflow. A URL secret must point at the `provider_host` of the run, or
   the egress block refuses the connection.
+- `SUBMISSION_SECRET_1` to `SUBMISSION_SECRET_4`: generic slots for a provider
+  whose names are not in the list above, as secrets of this environment.
+  Overwrite them for each new submission with
+  `gh secret set SUBMISSION_SECRET_1 --env reproduce-submission -R sierra-research/tau2-bench`
+  and map them with the `secret_map` input (see
+  [Secrets for a new provider](#secrets-for-a-new-provider)). A slot reaches
+  the agent only under the target name a run maps it to.
 
 **`trajectory-upload`** ([Upload trajectories](#upload-trajectories-with-the-workflow)
 and [Sync Submissions to S3](../.github/workflows/sync-submissions-s3.yml)):
