@@ -13,6 +13,8 @@ class GrepRetriever(BaseRetriever):
         content_state_key: str = "doc_content_map",
         top_k: int = 10,
         case_sensitive: bool = False,
+        title_state_key: str = "doc_title_map",
+        title_boost: int = 2,
         **kwargs,
     ):
         super().__init__(
@@ -20,12 +22,16 @@ class GrepRetriever(BaseRetriever):
             content_state_key=content_state_key,
             top_k=top_k,
             case_sensitive=case_sensitive,
+            title_state_key=title_state_key,
+            title_boost=title_boost,
             **kwargs,
         )
         self.query_key = query_key
         self.content_state_key = content_state_key
         self.top_k = top_k
         self.case_sensitive = case_sensitive
+        self.title_state_key = title_state_key
+        self.title_boost = title_boost
 
     def retrieve(
         self, input_data: Dict[str, Any], state: Dict[str, Any]
@@ -44,10 +50,14 @@ class GrepRetriever(BaseRetriever):
             pattern = re.compile(re.escape(query), flags)
 
         results = []
+        doc_title_map = state.get(self.title_state_key, {}) if self.title_boost else {}
         for doc_id, content in doc_content_map.items():
-            matches = pattern.findall(content)
+            matches = len(pattern.findall(content))
+            title = doc_title_map.get(doc_id)
+            if title:
+                matches += self.title_boost * len(pattern.findall(title))
             if matches:
-                score = float(len(matches))
+                score = float(matches)
                 results.append((doc_id, score))
 
         results.sort(key=lambda x: x[1], reverse=True)
