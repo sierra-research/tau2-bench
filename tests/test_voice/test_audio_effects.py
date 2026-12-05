@@ -14,11 +14,13 @@ Tests cover:
 """
 
 from pathlib import Path
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
 
 from tau2.data_model.audio import AudioData, AudioEncoding, AudioFormat
+from tau2.data_model.audio_effects import UserSpeechInsert
 from tau2.data_model.voice import SynthesisConfig
 from tau2.voice.synthesis.audio_effects.effects import (
     StreamingTelephonyConverter,
@@ -864,6 +866,45 @@ class TestProcessor:
         original_samples = audio_data_to_numpy(sample_pcm16_audio)
         result_samples = audio_data_to_numpy(result)
         assert not np.array_equal(original_samples, result_samples)
+
+    @pytest.mark.parametrize("interrupt", [False, True])
+    def test_out_of_turn_insert_labels_follow_rendered_audio(self, interrupt):
+        chunk_size = 320
+        insert = UserSpeechInsert(type="vocal_tic", text="ahem")
+        fmt = AudioFormat(encoding=AudioEncoding.PCM_S16LE, sample_rate=16000)
+        audio = AudioData(data=np.ones(800, dtype=np.int16).tobytes(), format=fmt)
+        generator = Mock()
+        generator.get_audio.return_value = audio
+        event = ScheduledEffect(
+            effect_type="out_of_turn_speech",
+            timing="out_of_turn",
+            timestamp_ms=0,
+            duration_ms=50,
+            out_of_turn_speech=insert,
+        )
+        noise = BackgroundNoiseGenerator(sample_rate=16000, silent_mode=True)
+        processor = StreamingAudioEffectsMixin()
+        pending = None
+        for tick in range(4):
+            speech = None
+            if interrupt and tick == 1:
+                speech = AudioData(data=bytes(2 * chunk_size), format=fmt)
+            result = processor.process_streaming_chunk(
+                speech_audio=speech,
+                noise_generator=noise,
+                num_samples=chunk_size,
+                scheduled_effects=[event] if tick == 0 else [],
+                out_of_turn_generator=generator,
+                pending_effect=pending,
+            )
+            pending = result.pending_effect
+            active = tick < (1 if interrupt else 3)
+            assert bool(result.out_of_turn_speech.any()) == active
+            label = (
+                result.source_effects.speech_insert if result.source_effects else None
+            )
+            assert label == (insert if active else None)
+            assert result.triggered_speech_insert == (insert if tick == 0 else None)
 
     def test_process_streaming_chunk_basic(self):
         """Test StreamingAudioEffectsMixin.process_streaming_chunk."""
