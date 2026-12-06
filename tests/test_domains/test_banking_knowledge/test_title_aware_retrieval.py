@@ -44,6 +44,39 @@ def test_title_ranks_first(pipeline, documents, query):
         ]
 
 
+def test_untitled_document_id_is_not_searchable_as_a_title():
+    """Only explicit titles are searchable; document IDs remain display fallbacks."""
+    pipeline = RetrievalPipeline({"retriever": {"type": "grep"}})
+    docs = [
+        {"id": "INTERNAL-123", "text": "plain body without the token"},
+        {
+            "id": "guide",
+            "title": "Guide INTERNAL-123",
+            "text": "plain body without the token",
+        },
+    ]
+    pipeline.index_documents(docs)
+
+    results = pipeline.retrieve("INTERNAL-123")
+    assert [doc_id for doc_id, _ in results] == ["guide"]
+    assert pipeline.retrieve_batch(["INTERNAL-123"]) == [results]
+
+    # 无标题文档仍以 ID 作为展示名，但不能因此命中标题检索。
+    assert pipeline.get_document_title("INTERNAL-123") == "INTERNAL-123"
+
+    pipeline.retrievers[0].title_boost = 0
+    assert pipeline.retrieve("INTERNAL-123") == []
+    assert pipeline.retrieve_batch(["INTERNAL-123"]) == [[]]
+
+    # 显式提供的标题即使恰好等于文档 ID，也必须可以检索。
+    docs[0]["title"] = "INTERNAL-123"
+    pipeline.index_documents(docs)
+    pipeline.retrievers[0].title_boost = 2
+    results = pipeline.retrieve("INTERNAL-123")
+    assert [doc_id for doc_id, _ in results] == ["INTERNAL-123", "guide"]
+    assert pipeline.retrieve_batch(["INTERNAL-123"]) == [results]
+
+
 def test_zero_boost_preserves_content_only(pipeline, documents):
     component = (pipeline.doc_preprocessors or pipeline.retrievers)[0]
     component.title_boost = 0
@@ -57,6 +90,6 @@ def test_zero_boost_preserves_content_only(pipeline, documents):
     else:
         expected = [("body", 1.0)]
         assert pipeline.retrieve("exceptions and exclusions") == expected
-        del pipeline.state["doc_title_map"]
+        del pipeline.state["doc_search_title_map"]
         component.title_boost = 2
         assert pipeline.retrieve_batch(["exceptions and exclusions"]) == [expected]

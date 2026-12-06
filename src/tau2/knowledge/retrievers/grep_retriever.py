@@ -13,7 +13,7 @@ class GrepRetriever(BaseRetriever):
         content_state_key: str = "doc_content_map",
         top_k: int = 10,
         case_sensitive: bool = False,
-        title_state_key: str = "doc_title_map",
+        title_state_key: str = "doc_search_title_map",
         title_boost: int = 2,
         **kwargs,
     ):
