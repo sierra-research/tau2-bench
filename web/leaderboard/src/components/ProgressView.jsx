@@ -11,6 +11,7 @@ const ORG_LOGOS = {
   'Alibaba Cloud': 'qwen-color.png',
   'NVIDIA': 'Logo-nvidia-transparent-PNG.png',
   'Avartha': 'avartha-logo.svg',
+  'smallest.ai': 'smallest-logo.svg',
   'Moonshot AI': null, // emoji fallback
 }
 
@@ -27,6 +28,7 @@ const ORG_TINT = {
   'Zhipu AI': '#3268FB',
   'Distyl AI': '#7C3AED',
   'Avartha': '#18171C',
+  'smallest.ai': '#000000',
 }
 
 const ORG_EMOJI = {
