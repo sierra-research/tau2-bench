@@ -33,7 +33,7 @@ const NO_CACHE = { cache: 'no-cache' }
 
 // Display names for voice providers whose voice_config.provider is a tau2 adapter id
 // (it stays the id, since reproduce-submission passes it to --audio-native-provider).
-const VOICE_PROVIDER_NAMES = { atoms: 'smallest.ai' }
+const VOICE_PROVIDER_NAMES = { atoms: 'smallest' }
 const CORE_DOMAINS = [
   { key: 'overall', label: '📊 Overall' },
   { key: 'retail', label: '🛍️ Retail' },
@@ -1170,8 +1170,8 @@ const Leaderboard = () => {
                         {displayOrg === 'Avartha' && (
                           <img src={`${import.meta.env.BASE_URL}avartha-logo.svg`} alt="Avartha" className="logo-img" />
                         )}
-                        {displayOrg === 'smallest.ai' && (
-                          <img src={`${import.meta.env.BASE_URL}smallest-logo.svg`} alt="smallest.ai" className="logo-img" />
+                        {displayOrg === 'smallest' && (
+                          <img src={`${import.meta.env.BASE_URL}smallest-logo.svg`} alt="smallest" className="logo-img" />
                         )}
                        </div>
                         <div className="org-text">
