@@ -30,11 +30,13 @@ from tau2.data_model.semantic_communication import CommunicateScorer
 from tau2.data_model.simulation import (
     Info,
     Results,
+    RewardInfo,
     RunConfig,
     TerminationReason,
     TextRunConfig,
     VoiceRunConfig,
 )
+from tau2.data_model.tasks import RewardType, Task
 from tau2.runner.presets import (
     binding_revision,
     load_cell_language,
@@ -169,6 +171,33 @@ def _authoritative_language(
             "install the pinned release data or set TAU2_DATA_DIR to that data root"
         )
     return loaded
+
+
+def _withheld_required_db_check(task: Task, reward_info: RewardInfo) -> bool:
+    """Whether a task's required DB check was withheld from its reward record.
+
+    The environment evaluator withholds the DB verdict when replaying the
+    gold actions leaves an incomplete reference state. The judged
+    components can still sum to a pass, but a required criterion was never
+    judged, so the trial must not count as one.
+
+    A withheld verdict is only established when the record's own reward
+    breakdown lists the components that were judged and DB is not among
+    them. ``reward_basis`` cannot be used for this: ``evaluate_simulation``
+    copies the task's basis into the record, so it still lists DB even
+    when the environment evaluator withheld the verdict. A record whose
+    breakdown includes DB, or that carries no breakdown of its own, does
+    not show the check was withheld, however its db_check field reads.
+    """
+    criteria = task.evaluation_criteria
+    if criteria is None or RewardType.DB not in criteria.reward_basis:
+        return False
+    if reward_info.db_check is not None or reward_info.reward != 1.0:
+        return False
+    return (
+        reward_info.reward_breakdown is not None
+        and RewardType.DB not in reward_info.reward_breakdown
+    )
 
 
 def read_task_trials(path: Path, frame: BenchmarkFrame) -> list[TaskTrial]:
@@ -362,6 +391,11 @@ def read_task_trials(path: Path, frame: BenchmarkFrame) -> list[TaskTrial]:
             status = TrialStatus.ERROR
             reward = None
         elif simulation.reward_info is None:
+            status = TrialStatus.UNSCORED
+            reward = None
+        elif _withheld_required_db_check(
+            tasks[simulation.task_id], simulation.reward_info
+        ):
             status = TrialStatus.UNSCORED
             reward = None
         else:
