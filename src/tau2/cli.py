@@ -289,6 +289,7 @@ def add_run_args(parser):
             "nova",
             "qwen",
             "avartha_pipecat",
+            "atoms",
             "phonic",
             "apriel",
             "smallest",

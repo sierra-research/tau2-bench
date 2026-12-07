@@ -381,15 +381,23 @@ _PROVIDERS_WITH_ENDPOINT_DETERMINED_MODEL: tuple[str, ...] = ()
 
 
 # Provider settings that reach the adapter outside the run config (environment
-# variables) and change the simulation. A run records them in
-# ``agent_info.llm_args``; the saved record is checked for this shape.
-RUN_SETTINGS: dict[str, tuple[str, ...]] = {"smallest": ("transcript_reveal_cps",)}
+# variables) and change the simulation, each with the types its value may take.
+# A run records them in ``agent_info.llm_args``; the saved record is checked for
+# this shape.
+RUN_SETTINGS: dict[str, dict[str, tuple[type, ...]]] = {
+    "smallest": {"transcript_reveal_cps": (int, float)},
+    "atoms": {"endpoint": (str, type(None)), "bot": (dict, type(None))},
+}
 
 
 def provider_run_settings(provider: str) -> Optional[dict]:
     """The provider's effective settings when a run starts (see ``RUN_SETTINGS``)."""
     if provider == "smallest":
         from tau2.voice.audio_native.smallest.pacing import run_settings
+
+        return run_settings()
+    if provider == "atoms":
+        from tau2.voice.audio_native.atoms.discrete_time_adapter import run_settings
 
         return run_settings()
     return None
@@ -399,16 +407,16 @@ def recorded_run_settings(provider: str, saved: Optional[dict]) -> Optional[dict
     """What a saved run's ``agent_info.llm_args`` must equal for ``provider``.
 
     The saved record itself when it is complete (every key of ``RUN_SETTINGS``,
-    each a number), or None, as runs made before the settings were recorded
-    saved; otherwise the keys it should have carried, so a comparison with the
-    saved value fails.
+    each of its declared types, never a bool standing in for a number), or None,
+    as runs made before the settings were recorded saved; otherwise the keys it
+    should have carried, so a comparison with the saved value fails.
     """
     keys = RUN_SETTINGS.get(provider)
     if keys is None or saved is None:
         return None
     if set(saved) == set(keys) and all(
-        isinstance(saved[key], (int, float)) and not isinstance(saved[key], bool)
-        for key in keys
+        isinstance(saved[key], types) and not isinstance(saved[key], bool)
+        for key, types in keys.items()
     ):
         return saved
     return dict.fromkeys(keys)
@@ -585,6 +593,18 @@ def create_adapter(
             audio_format=audio_format,
             avartha_config=avartha_config,
             language=language,
+        )
+    elif provider == "atoms":
+        from tau2.voice.audio_native.atoms.discrete_time_adapter import (
+            DiscreteTimeAtomsAdapter,
+        )
+
+        adapter = DiscreteTimeAtomsAdapter(
+            tick_duration_ms=tick_duration_ms,
+            send_audio_instant=send_audio_instant,
+            model=model,
+            reasoning_effort=reasoning_effort,
+            audio_format=audio_format,
         )
     elif provider == "phonic":
         from tau2.voice.audio_native.phonic.discrete_time_adapter import (

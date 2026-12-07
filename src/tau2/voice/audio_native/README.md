@@ -13,6 +13,7 @@ Full-duplex voice evaluation via provider-specific realtime APIs. Each provider 
 | **nova** | Native audio | Amazon Nova Sonic | amazon.nova-2-sonic-v1:0 |
 | **qwen** | Native audio | Alibaba Qwen Omni | qwen3-omni-flash-realtime |
 | **avartha_pipecat** | Hosted voice agent | Avartha over Pipecat SmallWebRTC | Agent URL (`--avartha-base-url`) |
+| **atoms** | Cascaded voice agent (smallest.ai) | Hosted Atoms endpoint over a Twilio media stream | electron-2.0 |
 | **phonic** | Native audio | Phonic speech-to-speech | phonic-1 |
 | **resia_fullplex** | Native audio | Resia Fullplex Live API (GPT-Live protocol, WebSocket) | resia-fullplex-1 |
 | **smallest** | Hosted voice agent | Smallest AI Hydra over WebSocket | Label (`--audio-native-model`, default `hydra`) |
@@ -32,6 +33,7 @@ DiscreteTimeAdapter (adapter.py)          ← shared base class
 ├── qwen/discrete_time_adapter.py
 ├── nova/discrete_time_adapter.py
 ├── avartha_pipecat/discrete_time_adapter.py
+├── atoms/discrete_time_adapter.py       ← hosted Atoms bot over a Twilio media stream (see atoms/README.md)
 ├── phonic/discrete_time_adapter.py       ← realtime audio pump (see phonic/README.md)
 ├── smallest/discrete_time_adapter.py     ← Hydra over WebSocket, server-side turn-taking (see smallest/README.md)
 └── livekit/discrete_time_adapter.py      ← own run_tick (cascaded pipeline, different interaction model)
