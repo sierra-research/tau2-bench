@@ -195,6 +195,22 @@ def test_withheld_required_db_check_is_unscored(db_frame, tmp_path):
     assert trial.reward is None
 
 
+def test_withheld_db_check_with_task_basis_still_unscored(db_frame, tmp_path):
+    # evaluate_simulation copies the task's reward_basis into the record,
+    # so a real withheld record still lists DB there; only the breakdown
+    # omits it. The breakdown, not the basis, establishes the withholding.
+    reward_info = RewardInfo(
+        reward=1.0,
+        db_check=None,
+        reward_basis=[RewardType.DB, RewardType.NL_ASSERTION],
+        reward_breakdown={RewardType.NL_ASSERTION: 1.0},
+    )
+    trials, _ = _export(db_frame, tmp_path, {"retail-localized-0": reward_info})
+    trial = trials["0"]
+    assert trial.status == TrialStatus.UNSCORED
+    assert trial.reward is None
+
+
 def test_present_db_check_stays_scored(db_frame, tmp_path):
     reward_info = RewardInfo(
         reward=1.0,

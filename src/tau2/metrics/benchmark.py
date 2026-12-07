@@ -182,9 +182,12 @@ def _withheld_required_db_check(task: Task, reward_info: RewardInfo) -> bool:
     judged, so the trial must not count as one.
 
     A withheld verdict is only established when the record's own reward
-    basis lists the components that were judged and DB is not among them.
-    A record whose basis includes DB, or that carries no basis of its own,
-    does not show the check was withheld, however its db_check field reads.
+    breakdown lists the components that were judged and DB is not among
+    them. ``reward_basis`` cannot be used for this: ``evaluate_simulation``
+    copies the task's basis into the record, so it still lists DB even
+    when the environment evaluator withheld the verdict. A record whose
+    breakdown includes DB, or that carries no breakdown of its own, does
+    not show the check was withheld, however its db_check field reads.
     """
     criteria = task.evaluation_criteria
     if criteria is None or RewardType.DB not in criteria.reward_basis:
@@ -192,8 +195,8 @@ def _withheld_required_db_check(task: Task, reward_info: RewardInfo) -> bool:
     if reward_info.db_check is not None or reward_info.reward != 1.0:
         return False
     return (
-        reward_info.reward_basis is not None
-        and RewardType.DB not in reward_info.reward_basis
+        reward_info.reward_breakdown is not None
+        and RewardType.DB not in reward_info.reward_breakdown
     )
 
 
