@@ -99,12 +99,15 @@ class RetrievalPipeline:
 
         self.state["doc_content_map"] = {}
         self.state["doc_title_map"] = {}
+        self.state["doc_search_title_map"] = {}
         for doc in documents:
             doc_id = doc["id"]
             content = doc.get("text") or doc.get("content") or ""
             title = doc.get("title", doc_id)
             self.state["doc_content_map"][doc_id] = content
             self.state["doc_title_map"][doc_id] = title
+            if doc.get("title"):
+                self.state["doc_search_title_map"][doc_id] = doc["title"]
 
     def retrieve(
         self, query: str, top_k: int = None, return_timing: bool = False
