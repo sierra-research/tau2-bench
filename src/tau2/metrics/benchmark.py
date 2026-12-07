@@ -174,17 +174,27 @@ def _authoritative_language(
 
 
 def _withheld_required_db_check(task: Task, reward_info: RewardInfo) -> bool:
-    """Whether a task's required DB check is missing from its reward record.
+    """Whether a task's required DB check was withheld from its reward record.
 
     The environment evaluator withholds the DB verdict when replaying the
     gold actions leaves an incomplete reference state. The judged
     components can still sum to a pass, but a required criterion was never
     judged, so the trial must not count as one.
+
+    A withheld verdict is only established when the record's own reward
+    basis lists the components that were judged and DB is not among them.
+    A record whose basis includes DB, or that carries no basis of its own,
+    does not show the check was withheld, however its db_check field reads.
     """
     criteria = task.evaluation_criteria
     if criteria is None or RewardType.DB not in criteria.reward_basis:
         return False
-    return reward_info.db_check is None and reward_info.reward == 1.0
+    if reward_info.db_check is not None or reward_info.reward != 1.0:
+        return False
+    return (
+        reward_info.reward_basis is not None
+        and RewardType.DB not in reward_info.reward_basis
+    )
 
 
 def read_task_trials(path: Path, frame: BenchmarkFrame) -> list[TaskTrial]:
