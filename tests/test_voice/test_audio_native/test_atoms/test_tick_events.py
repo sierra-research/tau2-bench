@@ -10,6 +10,7 @@ def _adapter(monkeypatch, tmp_path):
     monkeypatch.setenv("ATOMS_TAU_REPO", str(tmp_path))
     monkeypatch.setenv("ATOMS_TAU_BOT_MODULE", "atoms_bot")
     monkeypatch.setenv("ATOMS_TAU_OUTPUT", str(tmp_path))
+    monkeypatch.setenv("ATOMS_TAU_ENV_FILE", str(tmp_path / "bot.env"))
     return DiscreteTimeAtomsAdapter(tick_duration_ms=200)
 
 

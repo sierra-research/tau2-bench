@@ -30,6 +30,7 @@ def test_the_factory_builds_the_adapter(monkeypatch, tmp_path):
     monkeypatch.setenv("ATOMS_TAU_REPO", str(tmp_path))
     monkeypatch.setenv("ATOMS_TAU_BOT_MODULE", "atoms_bot")
     monkeypatch.setenv("ATOMS_TAU_OUTPUT", str(tmp_path))
+    monkeypatch.setenv("ATOMS_TAU_ENV_FILE", str(tmp_path / "bot.env"))
     adapter, model = create_adapter(provider="atoms", tick_duration_ms=200)
     assert isinstance(adapter, DiscreteTimeAtomsAdapter)
     assert model == adapter.model == "electron-2.0"
@@ -39,6 +40,7 @@ def test_reasoning_effort_is_the_agents_own(monkeypatch, tmp_path):
     monkeypatch.setenv("ATOMS_TAU_REPO", str(tmp_path))
     monkeypatch.setenv("ATOMS_TAU_BOT_MODULE", "atoms_bot")
     monkeypatch.setenv("ATOMS_TAU_OUTPUT", str(tmp_path))
+    monkeypatch.setenv("ATOMS_TAU_ENV_FILE", str(tmp_path / "bot.env"))
     with pytest.raises(ValueError):
         DiscreteTimeAtomsAdapter(tick_duration_ms=200, reasoning_effort="high")
 

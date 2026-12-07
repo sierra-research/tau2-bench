@@ -26,8 +26,12 @@ Without it, each call starts the bot from an Atoms checkout on this machine:
   ``python -m``.
 - ``ATOMS_TAU_OUTPUT``: the folder each call's bot config, log and traces go to.
 - ``ATOMS_TAU_BOT``: JSON of the agent settings every call shares.
-- ``ATOMS_TAU_ENV_FILE``: the keys file the bot loads.
+- ``ATOMS_TAU_ENV_FILE``: the bot's own environment file (its keys and any
+  other variables it reads), which it loads itself.
 - ``ATOMS_TAU_START_SPACING_S``: the least time between two bots starting.
+
+The bot process gets none of tau2's environment (the user simulator's keys
+included) beyond the system variables in ``BOT_SYSTEM_ENV``.
 
 A run records its endpoint or its ``ATOMS_TAU_BOT`` settings in the saved
 ``agent_info.llm_args`` (``run_settings``).
@@ -71,6 +75,31 @@ _BOT_READY_TIMEOUT_S = 90.0
 _REMOTE_READY_TIMEOUT_S = 240.0
 _BOT_EXIT_TIMEOUT_S = 10.0
 _VOIP_CHUNK_BYTES = 160  # 20 ms of 8 kHz mu-law
+
+# The only variables a local bot inherits from tau2's environment: what a Python
+# process needs to find programs, its home and temp dirs, locale, time zone,
+# certificates and proxies. Its keys and settings come from ATOMS_TAU_ENV_FILE.
+BOT_SYSTEM_ENV: tuple[str, ...] = (
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TZ",
+    "XDG_CACHE_HOME",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+)
 
 
 @dataclass
@@ -216,6 +245,11 @@ class DiscreteTimeAtomsAdapter(DiscreteTimeAdapter):
             self._output = Path(os.environ["ATOMS_TAU_OUTPUT"])
             self._bot_settings = json.loads(os.environ.get("ATOMS_TAU_BOT") or "{}")
             self._env_file = os.environ.get("ATOMS_TAU_ENV_FILE")
+            if not self._env_file:
+                raise ValueError(
+                    "ATOMS_TAU_ENV_FILE is required in local mode: the bot gets its keys"
+                    " from that file, not from tau2's environment"
+                )
             self._start_spacing = float(
                 os.environ.get("ATOMS_TAU_START_SPACING_S") or 3.0
             )
@@ -426,7 +460,7 @@ class DiscreteTimeAtomsAdapter(DiscreteTimeAdapter):
 
     def _spawn_bot(self, config_path: Path, port: int) -> None:
         self._log_file = open(self.call_dir / "atoms_bot.log", "w")
-        env = dict(os.environ)
+        env = {name: os.environ[name] for name in BOT_SYSTEM_ENV if name in os.environ}
         env["PYTHONPATH"] = str(self._repo)
         command = [
             str(self._repo / ".venv" / "bin" / "python"),
@@ -436,9 +470,9 @@ class DiscreteTimeAtomsAdapter(DiscreteTimeAdapter):
             str(config_path),
             "--port",
             str(port),
+            "--env-file",
+            self._env_file,
         ]
-        if self._env_file:
-            command += ["--env-file", self._env_file]
         self._process = subprocess.Popen(
             command,
             cwd=self._repo,

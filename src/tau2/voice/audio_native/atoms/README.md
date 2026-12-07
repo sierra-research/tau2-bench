@@ -39,8 +39,10 @@ Local mode, with an Atoms checkout on this machine:
 | `ATOMS_TAU_BOT_MODULE` | The bot's module in that checkout, run with `python -m` (required) |
 | `ATOMS_TAU_OUTPUT` | The folder each call's bot settings, log and traces are written to (required) |
 | `ATOMS_TAU_BOT` | JSON of the agent settings every call shares (optional) |
-| `ATOMS_TAU_ENV_FILE` | The keys file the bot loads (optional) |
+| `ATOMS_TAU_ENV_FILE` | The bot's own environment file, with its keys and any other variables it reads (required) |
 | `ATOMS_TAU_START_SPACING_S` | The least time between two bots starting, 3 s by default |
+
+The bot process inherits none of τ-bench's environment (the user simulator's keys included) beyond system variables such as `PATH`, `HOME`, locale, certificates and proxies (`BOT_SYSTEM_ENV`); everything else it needs comes from `ATOMS_TAU_ENV_FILE`.
 
 `--audio-native-model` names the agent's conversational model, `electron-2.0` by default.
 `--reasoning-effort` is rejected: reasoning is configured on the agent.
