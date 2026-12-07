@@ -30,6 +30,10 @@ const SUBMISSIONS_BASE = import.meta.env.VITE_SUBMISSIONS_BASE_URL
   || `${import.meta.env.BASE_URL}submissions`
 
 const NO_CACHE = { cache: 'no-cache' }
+
+// Display names for voice providers whose voice_config.provider is a tau2 adapter id
+// (it stays the id, since reproduce-submission passes it to --audio-native-provider).
+const VOICE_PROVIDER_NAMES = { atoms: 'smallest.ai' }
 const CORE_DOMAINS = [
   { key: 'overall', label: '📊 Overall' },
   { key: 'retail', label: '🛍️ Retail' },
@@ -1062,7 +1066,8 @@ const Leaderboard = () => {
                 
                 return modelStats.map((model, index) => {
                   const isExpanded = expandedRows.has(model.key)
-                  const displayOrg = isVoice ? (model.data.voiceConfig?.provider || model.organization) : model.organization
+                  const voiceProvider = model.data.voiceConfig?.provider
+                  const displayOrg = isVoice ? (VOICE_PROVIDER_NAMES[voiceProvider] || voiceProvider || model.organization) : model.organization
                   const pipelineSummary = isVoice ? formatVoicePipeline(model.data.voiceConfig?.pipeline) : ''
                   return (
                    <React.Fragment key={model.key}>
@@ -1164,6 +1169,9 @@ const Leaderboard = () => {
                         )}
                         {displayOrg === 'Avartha' && (
                           <img src={`${import.meta.env.BASE_URL}avartha-logo.svg`} alt="Avartha" className="logo-img" />
+                        )}
+                        {displayOrg === 'smallest.ai' && (
+                          <img src={`${import.meta.env.BASE_URL}smallest-logo.svg`} alt="smallest.ai" className="logo-img" />
                         )}
                        </div>
                         <div className="org-text">
