@@ -6,6 +6,8 @@ transcript a tick hands to the caller are checked exactly. Agent audio is
 8 kHz PCM16 here, so 200 ms of it becomes exactly 1600 u-law bytes.
 """
 
+import pytest
+
 from tau2.data_model.message import ToolCall
 from tau2.voice.audio_native.smallest import DiscreteTimeSmallestAdapter
 from tau2.voice.audio_native.smallest.processing import parse_tool_arguments
@@ -136,6 +138,43 @@ def test_barge_in_while_the_reply_streams_skips_its_later_audio():
     assert stale.proportional_transcript == ""
     assert adapter._utterance_transcripts["r1"].truncated
     assert ticks[3].item_ids == ["r2"] and ticks[3].proportional_transcript == "Sur"
+
+
+@pytest.mark.parametrize("same_tick", [False, True])
+def test_replacement_reply_in_the_barge_in_tick_plays_from_the_next_tick(same_tick):
+    # Issue #813: the reply that follows a barge-in plays the same whether its
+    # events arrive in the cut tick or in the next one.
+    cut = [
+        created("r1"),
+        caption("r1", SENTENCE),
+        audio("r1", 400),
+        barge_in(),
+        done("r1", "cancelled"),
+    ]
+    reply = [created("r2"), caption("r2", "Sure."), audio("r2", 200)]
+    reply += [audio_done("r2"), done("r2")]
+    batches = [cut + reply, [], []] if same_tick else [cut, reply, []]
+    adapter, _ = adapter_for(batches, cps=0)
+    ticks = run_ticks(adapter, 3)
+    assert [t.agent_audio_bytes for t in ticks] == [TICK_BYTES, TICK_BYTES, 0]
+    assert [t.item_ids for t in ticks] == [["r1"], ["r2"], []]
+    assert [t.truncated_audio_bytes for t in ticks] == [TICK_BYTES, 0, 0]
+    assert texts(ticks)[1] == "Sure."
+    assert not adapter._utterance_transcripts["r2"].truncated
+
+
+def test_second_barge_in_in_the_tick_also_cuts_the_held_replacement():
+    batches = [
+        [created("r1"), audio("r1", 400), barge_in(), done("r1", "cancelled")]
+        + [created("r2"), caption("r2", "Sure."), audio("r2", 200), barge_in()],
+        [],
+    ]
+    adapter, _ = adapter_for(batches, cps=0)
+    ticks = run_ticks(adapter, 2)
+    assert ticks[0].agent_audio_bytes == TICK_BYTES
+    assert ticks[0].truncated_audio_bytes == 2 * TICK_BYTES
+    assert ticks[1].agent_audio_bytes == 0 and texts(ticks) == ["", ""]
+    assert adapter._utterance_transcripts["r2"].truncated
 
 
 def test_reply_cut_mid_stream_stays_cut_when_hydra_later_says_completed():

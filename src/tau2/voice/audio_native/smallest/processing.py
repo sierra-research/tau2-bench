@@ -8,6 +8,9 @@ first sound of a caller turn and cuts nothing (Hydra may keep the floor). Its
 ``response.barge_in``, sent when it commits a barge-in, truncates the queued
 agent audio, as the other adapters do on speech onset, and skips the rest of
 the reply that is still streaming. The reply's unspoken text is never revealed.
+Audio of a later reply that arrives after the barge-in in the same tick is held
+back and played from the next tick, as if it had arrived then: the cut tick
+discards all of its excess audio.
 """
 
 import json
@@ -47,6 +50,8 @@ class HydraEventProcessing:
     _responses: HydraResponses
     _output_converter: Optional[StreamingTelephonyConverter]
     audio_format: AudioFormat
+    # Audio received after this tick's barge-in; it starts the next tick.
+    _after_cut_audio: list[tuple[bytes, str]]
 
     def _process_event(self, result: TickResult, event: ev.SmallestEvent) -> None:
         result.events.append(event)
@@ -90,7 +95,14 @@ class HydraEventProcessing:
             )
         audio = converter.convert_output(event.audio)
         if audio:
-            result.agent_audio_chunks.append((audio, key))
+            # After a cut, the tick's excess audio is discarded: hold this
+            # (later) reply's audio for the next tick instead.
+            chunks = (
+                self._after_cut_audio
+                if result.was_truncated
+                else result.agent_audio_chunks
+            )
+            chunks.append((audio, key))
             self._responses.transcript(key).add_audio(len(audio))
 
     def _on_speech(self, result: TickResult, event: ev.SmallestSpeech) -> None:
@@ -103,8 +115,12 @@ class HydraEventProcessing:
             result.vad_events.append("speech_started")
             return
         result.vad_events.append("interrupted")
-        if not result.agent_audio_chunks:
+        if not (result.agent_audio_chunks or self._after_cut_audio):
             return  # nothing queued to play: nothing to cut
+        # A second barge-in in the tick also cuts the reply held after the first.
+        for audio, _ in self._after_cut_audio:
+            result.truncated_audio_bytes += len(audio)
+        self._after_cut_audio = []
         result.was_truncated = True
         result.skip_item_id = self._responses.cut()
         self._output_converter = None  # the next reply starts a fresh stream

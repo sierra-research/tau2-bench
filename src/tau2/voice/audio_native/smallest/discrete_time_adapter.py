@@ -86,6 +86,7 @@ class DiscreteTimeSmallestAdapter(HydraEventProcessing, DiscreteTimeAdapter):
             input_sample_rate=DEFAULT_SMALLEST_INPUT_SAMPLE_RATE
         )
         self._output_converter: Optional[StreamingTelephonyConverter] = None
+        self._after_cut_audio: list[tuple[bytes, str]] = []
         self._responses = HydraResponses(
             self._utterance_transcripts,
             self.transcript_reveal_cps,
@@ -157,6 +158,7 @@ class DiscreteTimeSmallestAdapter(HydraEventProcessing, DiscreteTimeAdapter):
         self._responses.reset()
         self._input_converter.reset()
         self._output_converter = None
+        self._after_cut_audio = []
         logger.info("DiscreteTimeSmallestAdapter disconnected")
 
     async def _async_disconnect(self) -> None:
@@ -190,6 +192,10 @@ class DiscreteTimeSmallestAdapter(HydraEventProcessing, DiscreteTimeAdapter):
         tick_start: float,
     ) -> None:
         pcm = self._input_converter.convert_input(user_audio)
+        # Audio held after last tick's barge-in plays first (nothing else was
+        # buffered: a cut tick buffers no excess).
+        result.agent_audio_chunks.extend(self._after_cut_audio)
+        self._after_cut_audio = []
 
         async def receive_events() -> List[ev.SmallestEvent]:
             elapsed = asyncio.get_running_loop().time() - tick_start
