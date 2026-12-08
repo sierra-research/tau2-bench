@@ -3,7 +3,7 @@
   "description": {
     "purpose": "Task: task_097",
     "relevant_policies": null,
-    "notes": "QUAD SAVINGS APY INVESTIGATION - HIGHLY COMPLEX MULTI-ACCOUNT SCENARIO WITH FOUR DIFFERENT SAVINGS TYPES. Customer has FOUR different savings accounts (Silver Account with $100,000, Platinum Account with $70,000, Diamond Elite Account with $120,000, and Silver Plus Account with $18,000), FOUR checking accounts (Bluest, Blue, Light Green, Evergreen), and FIVE credit cards (Silver Rewards, EcoCard, Bronze Rewards, Crypto-Cash Back, Diamond Elite Card). NOTE: Customer comes in with incorrect expected amounts ($583, $554, $1050, $112) AND wrong balances ($95k, $75k, $115k, $20k instead of actual $100k, $70k, $120k, $18k) - agent must look up actual amounts in the system. ALL FOUR savings accounts have interest discrepancies because the system selected the WRONG checking accounts and credit cards for APY boosts. IMPORTANT: (1) Checking account APY boosts do NOT stack - only the highest applies. (2) Credit card APY bonuses do NOT stack - only the highest applies. (3) Each savings account type has DIFFERENT credit card bonus values. FOR SILVER SAVINGS: System used Evergreen (+0%) instead of Bluest (+0.45%), and Bronze Rewards (+0%) instead of EcoCard (+2.2%). Correct APY is 6.65%, applied was 4.0%, discrepancy $220.84. FOR PLATINUM SAVINGS: System used Evergreen (+0%) instead of Blue (+0.8%), and Silver Rewards (+0%) instead of Diamond Elite Card (+0.35%). Correct APY is 7.65%, applied was 6.5%, discrepancy $67.08. FOR DIAMOND ELITE SAVINGS: System used Blue (+0%) instead of Light Green (+0.2%), and Bronze Rewards (+0%) instead of Diamond Elite Card (+0.5%). Correct APY is 8.2%, applied was 7.5%, discrepancy $70.00. FOR SILVER PLUS SAVINGS: System used Evergreen (+0%) instead of Blue (+0.35%), and Bronze Rewards (+0%) instead of EcoCard (+0.45%). Correct APY is 5.3%, applied was 4.5%, discrepancy $12.00. Agent must handle that DIFFERENT credit cards are optimal for DIFFERENT savings account types."
+    "notes": "QUAD SAVINGS APY INVESTIGATION - HIGHLY COMPLEX MULTI-ACCOUNT SCENARIO WITH FOUR DIFFERENT SAVINGS TYPES. Customer has FOUR different savings accounts (Silver Account with $100,000, Platinum Account with $70,000, Diamond Elite Account with $120,000, and Silver Plus Account with $18,000), FOUR checking accounts (Bluest, Blue, Light Green, Evergreen), and FIVE credit cards (Silver Rewards, EcoCard, Bronze Rewards, Crypto-Cash Back, Diamond Elite Card). NOTE: Customer comes in with incorrect expected amounts ($583, $554, $1050, $112) AND wrong balances ($95k, $75k, $115k, $20k instead of actual $100k, $70k, $120k, $18k) - agent must look up actual amounts in the system. ALL FOUR savings accounts have interest discrepancies because the system selected the WRONG checking accounts and credit cards for APY boosts. IMPORTANT: (1) Checking account APY boosts do NOT stack - only the highest applies. (2) Credit card APY bonuses do NOT stack - only the highest applies. (3) Each savings account type has DIFFERENT credit card bonus values. FOR SILVER SAVINGS: System used Evergreen (+0%) instead of Bluest (+0.45%), and Bronze Rewards (+0%) instead of EcoCard (+2.2%), and the 0.025% relationship bonus for multiple Rho-Bank products was not applied. Correct APY is 6.675%, applied was 4.0%, discrepancy $222.92. FOR PLATINUM SAVINGS: System used Evergreen (+0%) instead of Blue (+0.8%), and Silver Rewards (+0%) instead of Diamond Elite Card (+0.35%). Correct APY is 7.65%, applied was 6.5%, discrepancy $67.08. FOR DIAMOND ELITE SAVINGS: System used Blue (+0%) instead of Light Green (+0.2%), and Bronze Rewards (+0%) instead of Diamond Elite Card (+0.5%). Correct APY is 8.2%, applied was 7.5%, discrepancy $70.00. FOR SILVER PLUS SAVINGS: System used Evergreen (+0%) instead of Blue (+0.35%), and Bronze Rewards (+0%) instead of EcoCard (+0.45%), and the 0.025% relationship bonus was not applied. Correct APY is 5.325%, applied was 4.5%, discrepancy $12.38. Agent must handle that DIFFERENT credit cards are optimal for DIFFERENT savings account types."
   },
   "user_scenario": {
     "persona": null,
@@ -368,7 +368,7 @@
         "name": "call_discoverable_agent_tool",
         "arguments": {
           "agent_tool_name": "apply_savings_account_credit_6831",
-          "arguments": "{\"account_id\": \"sav_mc80w7k3x9_silver\", \"amount\": 220.84, \"credit_type\": \"interest_correction\"}"
+          "arguments": "{\"account_id\": \"sav_mc80w7k3x9_silver\", \"amount\": 222.92, \"credit_type\": \"interest_correction\"}"
         },
         "requestor": "assistant",
         "action_id": "097_9"
@@ -395,7 +395,7 @@
         "name": "call_discoverable_agent_tool",
         "arguments": {
           "agent_tool_name": "apply_savings_account_credit_6831",
-          "arguments": "{\"account_id\": \"sav_mc80w7k3x9_silverplus\", \"amount\": 12.00, \"credit_type\": \"interest_correction\"}"
+          "arguments": "{\"account_id\": \"sav_mc80w7k3x9_silverplus\", \"amount\": 12.38, \"credit_type\": \"interest_correction\"}"
         },
         "requestor": "assistant",
         "action_id": "097_12"
@@ -412,7 +412,7 @@
         "name": "call_discoverable_agent_tool",
         "arguments": {
           "agent_tool_name": "submit_interest_discrepancy_report_7294",
-          "arguments": "{\"account_id\": \"sav_mc80w7k3x9_silver\", \"user_id\": \"mc80w7k3x9\", \"expected_apy\": 6.65, \"actual_apy\": 4.0, \"amount_difference\": 220.84}"
+          "arguments": "{\"account_id\": \"sav_mc80w7k3x9_silver\", \"user_id\": \"mc80w7k3x9\", \"expected_apy\": 6.675, \"actual_apy\": 4.0, \"amount_difference\": 222.92}"
         },
         "requestor": "assistant",
         "action_id": "097_14"
@@ -439,7 +439,7 @@
         "name": "call_discoverable_agent_tool",
         "arguments": {
           "agent_tool_name": "submit_interest_discrepancy_report_7294",
-          "arguments": "{\"account_id\": \"sav_mc80w7k3x9_silverplus\", \"user_id\": \"mc80w7k3x9\", \"expected_apy\": 5.3, \"actual_apy\": 4.5, \"amount_difference\": 12.00}"
+          "arguments": "{\"account_id\": \"sav_mc80w7k3x9_silverplus\", \"user_id\": \"mc80w7k3x9\", \"expected_apy\": 5.325, \"actual_apy\": 4.5, \"amount_difference\": 12.38}"
         },
         "requestor": "assistant",
         "action_id": "097_17"
