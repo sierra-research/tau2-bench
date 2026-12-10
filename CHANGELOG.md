@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Task-level confidence intervals for `avg_reward` and pass^k
+  (`compute_metrics(..., confidence_level=0.95)`,
+  `compute_confidence_intervals`) and paired comparisons of two runs on their
+  shared tasks (`compare_results`: difference, interval and sign-flip
+  p-value), in `tau2.metrics.uncertainty` and `tau2.metrics.agent_metrics`.
+  `tau2 view` shows the intervals next to the metrics (#540).
 - voice-v2 packages carry `benchmark-quality.json` (schema
   `schema_benchmark_quality.json`): call-level Interaction
   (`voice-v2-interaction-call-v1`) and Experience, shown as Generation quality

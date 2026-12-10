@@ -1072,7 +1072,7 @@ def main(
         elif results and choice == "2":
             # Display metrics
             ConsoleDisplay.console.clear()
-            metrics = compute_metrics(results)
+            metrics = compute_metrics(results, confidence_level=0.95)
             ConsoleDisplay.display_agent_metrics(metrics)
             continue
 
