@@ -88,6 +88,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   excluded. `VerdictFingerprint` gains `input_error_units`, so voice-v2
   packages prepared before this change must be re-prepared.
 
+### Fixed
+- `banking_knowledge` user tools `apply_for_credit_card`, `submit_transaction`
+  and `get_referral_link` match card names regardless of letter case and extra
+  spaces, then store the official name. "Gold Rewards card" was rejected
+  before; it now writes the same records as "Gold Rewards Card". Unknown names
+  are handled as before. This changes simulator behaviour, so `banking_knowledge`
+  results from before and after this change can differ (#832).
+
 ## [2.0.0] - 2026-10-19
 
 > **⚠️ Scoring change — scores are not comparable with 1.x.** Communication checks,
