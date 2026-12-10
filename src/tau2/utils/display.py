@@ -955,14 +955,30 @@ class ConsoleDisplay:
             if metrics.avg_reward > 0.8
             else ("yellow" if metrics.avg_reward > 0.5 else "red")
         )
+        cis = metrics.confidence_intervals or {}
+
+        def ci_str(name: str) -> str:
+            ci = cis.get(name)
+            return f" [dim][{ci.lower:.3f}, {ci.upper:.3f}][/]" if ci else ""
+
         table.add_row(
-            "🏆 Average Reward", f"[{reward_color}]{metrics.avg_reward:.4f}[/]"
+            "🏆 Average Reward",
+            f"[{reward_color}]{metrics.avg_reward:.4f}[/]{ci_str('avg_reward')}",
         )
         for k, pass_k in sorted(metrics.pass_hat_ks.items()):
             pk_color = (
                 "green" if pass_k > 0.8 else ("yellow" if pass_k > 0.5 else "red")
             )
-            table.add_row(f"   Pass^{k}", f"[{pk_color}]{pass_k:.3f}[/]")
+            table.add_row(
+                f"   Pass^{k}", f"[{pk_color}]{pass_k:.3f}[/]{ci_str(f'pass^{k}')}"
+            )
+        if cis:
+            ci = next(iter(cis.values()))
+            table.add_row(
+                "",
+                f"[dim]{ci.confidence_level:.0%} {ci.method} CI over "
+                f"{ci.num_tasks} tasks[/]",
+            )
         avg_cost = metrics.avg_agent_cost
         cost_str = (
             f"${avg_cost:.4f}"

@@ -1,12 +1,20 @@
 import math
 import re
 from collections import defaultdict
+from typing import Optional
 
 import pandas as pd
 from loguru import logger
 from pydantic import BaseModel
 
 from tau2.data_model.simulation import Results, TerminationReason
+from tau2.metrics.uncertainty import (
+    CIMethod,
+    ConfidenceInterval,
+    PairedComparison,
+    mean_confidence_interval,
+    paired_comparison,
+)
 
 
 def is_successful(reward: float) -> bool:
@@ -21,6 +29,9 @@ class AgentMetrics(BaseModel):
     avg_reward: float
     pass_hat_ks: dict[int, float]
     avg_agent_cost: float
+    # Task-level confidence intervals, keyed "avg_reward" and "pass^k".
+    # Only filled when compute_metrics is asked for them.
+    confidence_intervals: Optional[dict[str, ConfidenceInterval]] = None
 
     # Simulation counts
     total_simulations: int = 0
@@ -107,6 +118,10 @@ class AgentMetrics(BaseModel):
         }
         for k, v in self.pass_hat_ks.items():
             data[f"pass_hat_{k}"] = v
+        for name, ci in (self.confidence_intervals or {}).items():
+            key = name.replace("pass^", "pass_hat_")
+            data[f"{key}_ci_lower"] = ci.lower
+            data[f"{key}_ci_upper"] = ci.upper
         return data
 
 
@@ -191,6 +206,88 @@ def get_tasks_pass_hat_k(results: Results) -> pd.DataFrame:
     return df_pass_hat_k
 
 
+def get_tasks_metric_values(results: Results) -> pd.DataFrame:
+    """
+    One row per task with the values that avg_reward and pass^k average over:
+    the task's mean reward ("avg_reward") and its pass^k estimate ("pass^k").
+    With the same number of trials for every task, the column means are the
+    reported avg_reward and pass^k.
+    """
+    df, max_k = get_metrics_df(results)
+    if df.empty or max_k == 0:
+        return pd.DataFrame()
+    values = df.groupby("task_id")["reward"].mean().to_frame("avg_reward")
+    for k in range(1, max_k + 1):
+        values[f"pass^{k}"] = df.groupby("task_id")["success"].apply(
+            lambda s: pass_hat_k(len(s), s.sum(), k)
+        )
+    return values
+
+
+def compute_confidence_intervals(
+    results: Results,
+    confidence_level: float = 0.95,
+    method: CIMethod = "bootstrap",
+    n_resamples: int = 10_000,
+    seed: Optional[int] = 0,
+) -> dict[str, ConfidenceInterval]:
+    """
+    Confidence intervals for avg_reward and pass^k, with tasks as the unit.
+
+    Trials of one task are not independent, so tasks (not simulations) are
+    resampled. See tau2.metrics.uncertainty for the methods.
+    """
+    values = get_tasks_metric_values(results)
+    return {
+        name: mean_confidence_interval(
+            values[name].to_numpy(),
+            confidence_level=confidence_level,
+            method=method,
+            n_resamples=n_resamples,
+            seed=seed,
+        )
+        for name in values.columns
+    }
+
+
+def compare_results(
+    results_a: Results,
+    results_b: Results,
+    confidence_level: float = 0.95,
+    method: CIMethod = "bootstrap",
+    n_resamples: int = 10_000,
+    seed: Optional[int] = 0,
+) -> dict[str, PairedComparison]:
+    """
+    Paired comparison (a - b) of avg_reward and pass^k on the shared tasks.
+
+    Pairing by task removes the task-difficulty variance both runs share, so
+    the interval on the difference is narrower than one built from the two
+    separate intervals.
+    """
+    values_a = get_tasks_metric_values(results_a)
+    values_b = get_tasks_metric_values(results_b)
+    shared = values_a.index.intersection(values_b.index)
+    dropped = len(values_a.index.union(values_b.index)) - len(shared)
+    if dropped:
+        logger.warning(
+            f"Comparing on the {len(shared)} shared tasks; "
+            f"{dropped} task(s) appear in only one of the runs."
+        )
+    metrics = [c for c in values_a.columns if c in values_b.columns]
+    return {
+        name: paired_comparison(
+            values_a.loc[shared, name].to_numpy(),
+            values_b.loc[shared, name].to_numpy(),
+            confidence_level=confidence_level,
+            method=method,
+            n_resamples=n_resamples,
+            seed=seed,
+        )
+        for name in metrics
+    }
+
+
 def prepare_dfs(results: Results) -> tuple[pd.DataFrame, pd.DataFrame]:
     df, max_k = get_metrics_df(results)
     df_pass_hat_k = get_tasks_pass_hat_k(results)
@@ -199,13 +296,20 @@ def prepare_dfs(results: Results) -> tuple[pd.DataFrame, pd.DataFrame]:
     return df, df_pass_hat_k
 
 
-def compute_metrics(results: Results) -> AgentMetrics:
+def compute_metrics(
+    results: Results,
+    confidence_level: Optional[float] = None,
+    ci_method: CIMethod = "bootstrap",
+) -> AgentMetrics:
     """
     Compute comprehensive metrics for the agent including:
     - average reward and pass^k
     - action metrics (read/write)
     - DB match, authentication, termination stats
     - LLM judge review error stats
+
+    With a confidence_level (e.g. 0.95), task-level confidence intervals for
+    avg_reward and pass^k are added (see compute_confidence_intervals).
     """
     if not results.simulations:
         return AgentMetrics(
@@ -243,6 +347,12 @@ def compute_metrics(results: Results) -> AgentMetrics:
             k = int(match.group(1))
             pass_hat_ks[k] = df_pass_hat_k[column].mean()
     avg_agent_cost = df.agent_cost.mean()
+
+    confidence_intervals = None
+    if confidence_level is not None and df.task_id.nunique() >= 2:
+        confidence_intervals = compute_confidence_intervals(
+            results, confidence_level=confidence_level, method=ci_method
+        )
 
     # Counts exclude infrastructure errors
     total_simulations = len(evaluated_sims)
@@ -447,6 +557,7 @@ def compute_metrics(results: Results) -> AgentMetrics:
         avg_reward=avg_reward,
         pass_hat_ks=pass_hat_ks,
         avg_agent_cost=avg_agent_cost,
+        confidence_intervals=confidence_intervals,
         total_simulations=total_simulations,
         total_tasks=total_tasks,
         infra_error_count=infra_error_count,
@@ -482,12 +593,42 @@ def compute_metrics(results: Results) -> AgentMetrics:
     )
 
 
+def _format_ci(ci: Optional[ConfidenceInterval]) -> str:
+    if ci is None:
+        return ""
+    return f"  [{ci.lower:.3f}, {ci.upper:.3f}]"
+
+
 def display_metrics(metrics: AgentMetrics) -> None:
-    print(f"🏆 Average reward: {metrics.avg_reward}")
+    cis = metrics.confidence_intervals or {}
+    print(f"🏆 Average reward: {metrics.avg_reward}{_format_ci(cis.get('avg_reward'))}")
     print("📈 Pass^k")
     for k, pass_hat_k in metrics.pass_hat_ks.items():
-        print(f"  k={k}: {pass_hat_k}")
+        print(f"  k={k}: {pass_hat_k}{_format_ci(cis.get(f'pass^{k}'))}")
     print(f"💰 Average agent cost: {metrics.avg_agent_cost}")
+    if cis:
+        ci = next(iter(cis.values()))
+        print(
+            f"   ({ci.confidence_level:.0%} {ci.method} intervals over "
+            f"{ci.num_tasks} tasks)"
+        )
+
+
+def display_comparison(comparison: dict[str, PairedComparison]) -> None:
+    print("⚖️  Paired comparison (a - b) on shared tasks")
+    for name, c in comparison.items():
+        d = c.difference
+        print(
+            f"  {name}: {c.estimate_a:.3f} vs {c.estimate_b:.3f}, "
+            f"diff {d.estimate:+.3f} [{d.lower:+.3f}, {d.upper:+.3f}], "
+            f"p = {c.p_value:.3g}"
+        )
+    if comparison:
+        c = next(iter(comparison.values()))
+        print(
+            f"   ({c.difference.confidence_level:.0%} {c.difference.method} "
+            f"intervals over {c.num_tasks} tasks; paired sign-flip p-values)"
+        )
 
 
 if __name__ == "__main__":
@@ -496,7 +637,34 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--results", type=str, required=True)
+    parser.add_argument(
+        "--confidence-level",
+        type=float,
+        default=None,
+        help="Add task-level confidence intervals, e.g. 0.95.",
+    )
+    parser.add_argument(
+        "--ci-method", choices=["bootstrap", "normal"], default="bootstrap"
+    )
+    parser.add_argument(
+        "--compare",
+        type=str,
+        default=None,
+        help="Second results file; prints a paired comparison (results - compare).",
+    )
     args = parser.parse_args()
     results = Results.load(Path(args.results))
-    metrics = compute_metrics(results)
+    metrics = compute_metrics(
+        results, confidence_level=args.confidence_level, ci_method=args.ci_method
+    )
     display_metrics(metrics)
+    if args.compare:
+        other = Results.load(Path(args.compare))
+        display_comparison(
+            compare_results(
+                results,
+                other,
+                confidence_level=args.confidence_level or 0.95,
+                method=args.ci_method,
+            )
+        )
