@@ -387,6 +387,7 @@ _PROVIDERS_WITH_ENDPOINT_DETERMINED_MODEL: tuple[str, ...] = ()
 RUN_SETTINGS: dict[str, dict[str, tuple[type, ...]]] = {
     "smallest": {"transcript_reveal_cps": (int, float)},
     "atoms": {"endpoint": (str, type(None)), "bot": (dict, type(None))},
+    "alice": {"endpoint": (str, type(None))},
 }
 
 
@@ -398,6 +399,10 @@ def provider_run_settings(provider: str) -> Optional[dict]:
         return run_settings()
     if provider == "atoms":
         from tau2.voice.audio_native.atoms.discrete_time_adapter import run_settings
+
+        return run_settings()
+    if provider == "alice":
+        from tau2.voice.audio_native.alice.discrete_time_adapter import run_settings
 
         return run_settings()
     return None
@@ -600,6 +605,18 @@ def create_adapter(
         )
 
         adapter = DiscreteTimeAtomsAdapter(
+            tick_duration_ms=tick_duration_ms,
+            send_audio_instant=send_audio_instant,
+            model=model,
+            reasoning_effort=reasoning_effort,
+            audio_format=audio_format,
+        )
+    elif provider == "alice":
+        from tau2.voice.audio_native.alice.discrete_time_adapter import (
+            DiscreteTimeAliceAdapter,
+        )
+
+        adapter = DiscreteTimeAliceAdapter(
             tick_duration_ms=tick_duration_ms,
             send_audio_instant=send_audio_instant,
             model=model,
