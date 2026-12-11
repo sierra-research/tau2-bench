@@ -1,13 +1,15 @@
 """Expose the transport-independent conversation store through FastAPI."""
 
-from typing import Optional
+from typing import Callable, Optional
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from tau2.agent.base_agent import HalfDuplexAgent
 from tau2.agent.llm_agent import LLMAgent
 from tau2.domains.airline.data_model import FlightDB
 from tau2.domains.airline.environment import get_environment
+from tau2.environment.environment import Environment
 from tau2.pap.conversations import (
     ConversationError,
     ConversationStore,
@@ -96,17 +98,21 @@ def create_airline_app(
     llm_args: Optional[dict] = None,
     db: Optional[FlightDB] = None,
     validator: Optional[SessionValidator] = None,
+    agent_factory: Optional[Callable[[Environment], HalfDuplexAgent]] = None,
 ) -> FastAPI:
-    """Expose fresh stock airline agents through one shared original environment."""
+    """Expose fresh airline agents through one shared original environment."""
     environment = get_environment(db)
 
     def runner_factory() -> HalfDuplexTurnRunner:
-        agent = LLMAgent(
-            tools=environment.get_tools(),
-            domain_policy=environment.get_policy(),
-            llm=llm,
-            llm_args=llm_args,
-        )
+        if agent_factory is None:
+            agent = LLMAgent(
+                tools=environment.get_tools(),
+                domain_policy=environment.get_policy(),
+                llm=llm,
+                llm_args=llm_args,
+            )
+        else:
+            agent = agent_factory(environment)
         return HalfDuplexTurnRunner(agent, environment)
 
     return create_app(
