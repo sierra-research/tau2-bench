@@ -308,6 +308,7 @@ DEFAULT_AUDIO_NATIVE_MODELS = {
     "resia_fullplex": DEFAULT_RESIA_FULLPLEX_MODEL,
     "apriel": DEFAULT_APRIEL_MODEL,
     "smallest": DEFAULT_SMALLEST_MODEL,
+    "minicpm_o5": "MiniCPM-o-5.0",
     "livekit": "dummy",
 }
 
@@ -322,6 +323,7 @@ def resolve_audio_native_model(provider: str, model: str | None = None) -> str:
 
 
 DEFAULT_AUDIO_NATIVE_REASONING_EFFORT: dict[str, str | None] = {
+    "minicpm_o5": None,
     "launa": None,
     "openai": None,
     "openai_live": None,
