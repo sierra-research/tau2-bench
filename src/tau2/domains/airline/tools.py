@@ -429,8 +429,12 @@ class AirlineTools(ToolKitBase):  # Tools
         reservation.payment_history.extend(refunds)
         reservation.status = "cancelled"
         logger.debug(self._get_reservation(reservation_id).model_dump_json(indent=4))
-        # Release seats
-        logger.warning("Seats release not implemented for cancellation!!!")
+        for flight in reservation.flights:
+            flight_date = self._get_flight_instance(flight.flight_number, flight.date)
+            if isinstance(flight_date, FlightDateStatusAvailable):
+                flight_date.available_seats[reservation.cabin] += len(
+                    reservation.passengers
+                )
         return reservation
 
     @is_tool(ToolType.READ)
@@ -696,6 +700,7 @@ class AirlineTools(ToolKitBase):  # Tools
 
         # update flights and calculate price
         total_price = 0
+        new_flight_dates: list[FlightDateStatusAvailable] = []
         reservation_flights = []
         for flight_info in flights:
             flight = self._get_flight(flight_info.flight_number)
@@ -716,6 +721,11 @@ class AirlineTools(ToolKitBase):  # Tools
                     reservation.passengers
                 )
                 reservation_flights.append(matching_reservation_flight)
+                existing_date = self._get_flight_instance(
+                    flight_number, flight_info.date
+                )
+                if isinstance(existing_date, FlightDateStatusAvailable):
+                    new_flight_dates.append(existing_date)
                 continue
 
             flight_date_data = self._get_flight_instance(
@@ -727,9 +737,21 @@ class AirlineTools(ToolKitBase):  # Tools
                     f"Flight {flight_number} not available on date {flight_info.date}"
                 )
 
-            # Check seat availability
-            if flight_date_data.available_seats[cabin] < len(reservation.passengers):
+            # Check seat availability, accounting for the seats being replaced.
+            returned_seats = (
+                len(reservation.passengers)
+                if cabin == reservation.cabin
+                and any(
+                    old.flight_number == flight_number and old.date == flight_info.date
+                    for old in reservation.flights
+                )
+                else 0
+            )
+            if flight_date_data.available_seats[cabin] + returned_seats < len(
+                reservation.passengers
+            ):
                 raise ValueError(f"Not enough seats on flight {flight_number}")
+            new_flight_dates.append(flight_date_data)
 
             # Calculate price and add to reservation
             reservation_flight = ReservationFlight(
@@ -753,10 +775,16 @@ class AirlineTools(ToolKitBase):  # Tools
             reservation.payment_history.append(payment)
 
         # Update reservation
+        previous_flights = reservation.flights
+        previous_cabin = reservation.cabin
         reservation.flights = reservation_flights
-        reservation.cabin = cabin  # This was missing from original TauBench
-
-        # Do not make flight database update here, assume it takes time to be updated # TODO: So this means that we don't update the seats here. What about in cancel_reservation?
+        reservation.cabin = cabin
+        for old in previous_flights:
+            old_date = self._get_flight_instance(old.flight_number, old.date)
+            if isinstance(old_date, FlightDateStatusAvailable):
+                old_date.available_seats[previous_cabin] += len(reservation.passengers)
+        for new_date in new_flight_dates:
+            new_date.available_seats[cabin] -= len(reservation.passengers)
         return reservation
 
     @is_tool(ToolType.WRITE)
