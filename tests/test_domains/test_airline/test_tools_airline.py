@@ -183,6 +183,11 @@ def cancel_reservation_call():
 def test_cancel_reservation(
     environment: Environment, cancel_reservation_call: ToolCall
 ):
+    initial_seats = (
+        environment.tools.db.flights["HAT001"]
+        .dates["2024-05-16"]
+        .available_seats["economy"]
+    )
     response = environment.get_response(cancel_reservation_call)
     # Check reservation is cancelled successfully
     assert not response.error
@@ -196,6 +201,12 @@ def test_cancel_reservation(
         cancelled_reservation.payment_history[1].amount
         == -cancelled_reservation.payment_history[0].amount
     )
+    released_seats = (
+        environment.tools.db.flights["HAT001"]
+        .dates["2024-05-16"]
+        .available_seats["economy"]
+    )
+    assert released_seats == initial_seats + len(cancelled_reservation.passengers)
 
 
 @pytest.fixture
@@ -376,6 +387,9 @@ def update_reservation_flights_call():
 def test_update_reservation_flights(
     environment: Environment, update_reservation_flights_call: ToolCall
 ):
+    seats = environment.tools.db.flights["HAT001"].dates["2024-05-16"].available_seats
+    initial_economy = seats["economy"]
+    initial_basic = seats["basic_economy"]
     response = environment.get_response(update_reservation_flights_call)
     assert not response.error
     # Check that reservation is updated successfully
@@ -385,6 +399,8 @@ def test_update_reservation_flights(
     assert reservation.cabin == "basic_economy"
     # Check that payment was updated successfully
     assert reservation.payment_history[-1].amount == -70
+    assert seats["economy"] == initial_economy + len(reservation.passengers)
+    assert seats["basic_economy"] == initial_basic - len(reservation.passengers)
 
 
 @pytest.fixture
