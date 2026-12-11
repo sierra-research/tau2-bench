@@ -5,6 +5,7 @@ import hashlib
 import json
 import secrets
 import threading
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Callable, Optional, Protocol
@@ -101,6 +102,8 @@ class ConversationRecord:
     runner: TurnRunner
     events: list[PoppyEvent] = field(default_factory=list)
     requests: dict[str, tuple[str, StoredResponse]] = field(default_factory=dict)
+    pending: list[tuple[str, str]] = field(default_factory=list)
+    worker_active: bool = False
     working: bool = False
     handoff: str = "none"
     responder: str = "agent"
@@ -115,6 +118,7 @@ class ConversationStore:
         self.records: dict[str, ConversationRecord] = {}
         self.accepted_starts: dict[tuple[str, str], tuple[str, StoredResponse]] = {}
         self.lock = threading.RLock()
+        self.condition = threading.Condition(self.lock)
 
     @staticmethod
     def _body_hash(body: dict) -> str:
@@ -193,6 +197,60 @@ class ConversationStore:
                 ),
             )
         )
+        self.condition.notify_all()
+
+    def _queue(self, record: ConversationRecord, request_id: str, text: str) -> None:
+        record.pending.append((request_id, text))
+        record.working = True
+        if record.worker_active:
+            return
+        record.worker_active = True
+        threading.Thread(
+            target=self._drain,
+            args=(record,),
+            name=f"poppy-{record.conversation_id}",
+            daemon=True,
+        ).start()
+
+    def _drain(self, record: ConversationRecord) -> None:
+        while True:
+            with self.condition:
+                if record.closed or not record.pending:
+                    record.working = False
+                    record.worker_active = False
+                    self.condition.notify_all()
+                    return
+                request_id, text = record.pending.pop(0)
+            try:
+                response = record.runner.respond(UserMessage(role="user", content=text))
+            except Exception as error:  # noqa: BLE001
+                with self.condition:
+                    if not record.closed:
+                        record.events.append(
+                            PoppyEvent(
+                                id=self._event_id(),
+                                type="error",
+                                created_at=datetime.now(timezone.utc).isoformat(),
+                                state={
+                                    "error": "agent_turn_failed",
+                                    "exception": type(error).__name__,
+                                },
+                            )
+                        )
+                        self.condition.notify_all()
+                continue
+            with self.condition:
+                if not record.closed:
+                    self._append_message(
+                        record,
+                        request_id,
+                        "company",
+                        {"type": "agent"},
+                        response.content,
+                        None,
+                        None,
+                        as_of_request=request_id,
+                    )
 
     @staticmethod
     def _message(body: dict) -> tuple[str, dict, str, Optional[dict], Optional[dict]]:
@@ -224,14 +282,21 @@ class ConversationStore:
         if not isinstance(request_id, str) or not request_id:
             raise ConversationError(400, "invalid_request")
         text, author, data, context = self._message(body)
-        with self.lock:
+        with self.condition:
             start_key = (identity.user_id, request_id)
             body_hash = self._body_hash(body)
             if start_key in self.accepted_starts:
                 previous_hash, response = self.accepted_starts[start_key]
                 if previous_hash != body_hash:
                     raise ConversationError(409, "request_id_conflict")
-                return response
+                if wait is None:
+                    return response
+                return StoredResponse(
+                    response.status,
+                    self.events(
+                        identity, response.body["conversation_id"], cursor, wait
+                    ).body,
+                )
             conversation_id = f"cnv_{secrets.token_urlsafe(8)}"
             record = ConversationRecord(
                 conversation_id,
@@ -246,23 +311,13 @@ class ConversationStore:
             self._append_message(
                 record, request_id, "user", author, text, data, context
             )
-            response = record.runner.respond(UserMessage(role="user", content=text))
-            self._append_message(
-                record,
-                request_id,
-                "company",
-                {"type": "agent"},
-                response.content,
-                None,
-                None,
-                as_of_request=request_id,
-            )
             result = StoredResponse(201, {"conversation_id": conversation_id})
             self._finish(record, "conversations", request_id, result)
             self.accepted_starts[start_key] = (body_hash, result)
+            self._queue(record, request_id, text)
             if wait is not None:
                 return StoredResponse(
-                    201, self.events(identity, conversation_id, cursor).body
+                    201, self.events(identity, conversation_id, cursor, wait).body
                 )
             return result
 
@@ -279,7 +334,7 @@ class ConversationStore:
         if not isinstance(request_id, str) or not request_id:
             raise ConversationError(400, "invalid_request")
         text, author, data, context = self._message(body)
-        with self.lock:
+        with self.condition:
             record = self._get(conversation_id, identity)
             if record.closed:
                 raise ConversationError(409, "conversation_closed")
@@ -287,66 +342,81 @@ class ConversationStore:
                 record, f"{conversation_id}/messages", request_id, body
             )
             if duplicate is not None:
-                return duplicate
+                if wait is None:
+                    return duplicate
+                return StoredResponse(
+                    duplicate.status,
+                    self.events(identity, conversation_id, cursor, wait).body,
+                )
             self._append_message(
                 record, request_id, "user", author, text, data, context
             )
-            response = record.runner.respond(UserMessage(role="user", content=text))
-            self._append_message(
-                record,
-                request_id,
-                "company",
-                {"type": "agent"},
-                response.content,
-                None,
-                None,
-                as_of_request=request_id,
-            )
             result = StoredResponse(202, {"conversation_id": conversation_id})
             self._finish(record, f"{conversation_id}/messages", request_id, result)
+            self._queue(record, request_id, text)
             if wait is not None:
                 return StoredResponse(
-                    202, self.events(identity, conversation_id, cursor).body
+                    202, self.events(identity, conversation_id, cursor, wait).body
                 )
             return result
+
+    def _events(
+        self,
+        identity: SessionIdentity,
+        conversation_id: str,
+        cursor: Optional[str],
+    ) -> StoredResponse:
+        record = self._get(conversation_id, identity)
+        start = 0
+        if cursor is not None:
+            positions = [
+                index for index, event in enumerate(record.events) if event.id == cursor
+            ]
+            if not positions:
+                raise ConversationError(410, "cursor_expired")
+            start = positions[0] + 1
+        events = record.events[start:]
+        next_cursor = events[-1].id if events else cursor
+        return StoredResponse(
+            200,
+            {
+                "conversation_id": conversation_id,
+                "events": [
+                    event.model_dump(mode="json", exclude_none=True) for event in events
+                ],
+                "cursor": next_cursor,
+                "has_more": False,
+                "working": record.working,
+                "handoff": record.handoff,
+                "responder": record.responder,
+                "closed": record.closed,
+            },
+        )
 
     def events(
         self,
         identity: SessionIdentity,
         conversation_id: str,
         cursor: Optional[str] = None,
+        wait: Optional[int] = None,
     ) -> StoredResponse:
-        """Read all events after a cursor with the complete conversation state."""
-        with self.lock:
-            record = self._get(conversation_id, identity)
-            start = 0
-            if cursor is not None:
-                positions = [
-                    index
-                    for index, event in enumerate(record.events)
-                    if event.id == cursor
-                ]
-                if not positions:
-                    raise ConversationError(410, "cursor_expired")
-                start = positions[0] + 1
-            events = record.events[start:]
-            next_cursor = events[-1].id if events else cursor
-            return StoredResponse(
-                200,
-                {
-                    "conversation_id": conversation_id,
-                    "events": [
-                        event.model_dump(mode="json", exclude_none=True)
-                        for event in events
-                    ],
-                    "cursor": next_cursor,
-                    "has_more": False,
-                    "working": record.working,
-                    "handoff": record.handoff,
-                    "responder": record.responder,
-                    "closed": record.closed,
-                },
-            )
+        """Read events, optionally waiting for new events or work to settle."""
+        with self.condition:
+            result = self._events(identity, conversation_id, cursor)
+            if wait is None or wait == 0:
+                return result
+            deadline = time.monotonic() + wait
+            was_working = result.body["working"]
+            while True:
+                if result.body["events"] or (
+                    was_working and not result.body["working"]
+                ):
+                    return result
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return result
+                self.condition.wait(remaining)
+                result = self._events(identity, conversation_id, cursor)
 
     def close(
         self, identity: SessionIdentity, conversation_id: str, body: dict
@@ -355,7 +425,7 @@ class ConversationStore:
         request_id = body.get("id")
         if not isinstance(request_id, str) or not request_id:
             raise ConversationError(400, "invalid_request")
-        with self.lock:
+        with self.condition:
             record = self._get(conversation_id, identity)
             duplicate = self._dedupe(
                 record, f"{conversation_id}/close", request_id, body
@@ -364,6 +434,8 @@ class ConversationStore:
                 return duplicate
             if not record.closed:
                 record.closed = True
+                record.pending.clear()
+                record.working = False
                 record.events.append(
                     PoppyEvent(
                         id=self._event_id(),
@@ -372,6 +444,7 @@ class ConversationStore:
                         state={"closed": True},
                     )
                 )
+                self.condition.notify_all()
             result = StoredResponse(202, {"conversation_id": conversation_id})
             self._finish(record, f"{conversation_id}/close", request_id, result)
             return result

@@ -3,6 +3,7 @@
 from typing import Callable, Optional
 
 from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from tau2.agent.base_agent import HalfDuplexAgent
@@ -46,7 +47,8 @@ def create_app(store: ConversationStore, validator: SessionValidator) -> FastAPI
     @app.post("/poppy/conversations")
     async def start(request: Request) -> JSONResponse:
         try:
-            result = store.start(
+            result = await run_in_threadpool(
+                store.start,
                 identity(request),
                 await request.json(),
                 wait(request.query_params.get("wait")),
@@ -59,7 +61,8 @@ def create_app(store: ConversationStore, validator: SessionValidator) -> FastAPI
     @app.post("/poppy/conversations/{conversation_id}/messages")
     async def send(conversation_id: str, request: Request) -> JSONResponse:
         try:
-            result = store.send(
+            result = await run_in_threadpool(
+                store.send,
                 identity(request),
                 conversation_id,
                 await request.json(),
@@ -73,8 +76,12 @@ def create_app(store: ConversationStore, validator: SessionValidator) -> FastAPI
     @app.get("/poppy/conversations/{conversation_id}/events")
     async def events(conversation_id: str, request: Request) -> JSONResponse:
         try:
-            result = store.events(
-                identity(request), conversation_id, request.query_params.get("cursor")
+            result = await run_in_threadpool(
+                store.events,
+                identity(request),
+                conversation_id,
+                request.query_params.get("cursor"),
+                wait(request.query_params.get("wait")),
             )
             return JSONResponse(result.body, status_code=result.status)
         except ConversationError as error:
@@ -83,8 +90,8 @@ def create_app(store: ConversationStore, validator: SessionValidator) -> FastAPI
     @app.post("/poppy/conversations/{conversation_id}/close")
     async def close(conversation_id: str, request: Request) -> JSONResponse:
         try:
-            result = store.close(
-                identity(request), conversation_id, await request.json()
+            result = await run_in_threadpool(
+                store.close, identity(request), conversation_id, await request.json()
             )
             return JSONResponse(result.body, status_code=result.status)
         except ConversationError as error:
