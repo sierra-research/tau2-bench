@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, Field
@@ -246,9 +247,22 @@ class Reservation(BaseModel):
     )
 
 
+class BookingHold(FlightInfo):
+    """A time-limited reservation of one seat for a user."""
+
+    user_id: str = Field(description="ID of the user who requested the hold")
+    cabin: CabinClass = Field(description="Cabin of the held seat")
+    expires_at: datetime = Field(
+        description="UTC timestamp when the hold stops reserving inventory"
+    )
+
+
 class FlightDB(DB):
     """Database of all flights, users, and reservations."""
 
+    holds: List[BookingHold] = Field(
+        default_factory=list, description="Active and expired booking holds"
+    )
     flights: Dict[str, Flight] = Field(
         description="Dictionary of all flights indexed by flight number"
     )

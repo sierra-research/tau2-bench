@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from loguru import logger
@@ -7,6 +8,17 @@ from tau2.data_model.message import ToolCall, ToolMessage
 from tau2.domains.airline.data_model import FlightDB, FlightInfo, Passenger, Payment
 from tau2.domains.airline.environment import get_environment
 from tau2.environment.environment import Environment
+
+
+class ManualClock:
+    def __init__(self):
+        self.now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, minutes: int) -> None:
+        self.now += timedelta(minutes=minutes)
 
 
 @pytest.fixture
@@ -507,3 +519,78 @@ def test_folded_identifier_ambiguity_and_exact_precedence():
     assert _resolve_key_folded(mapping, "JOSE") is None
     assert _resolve_key_folded({"HAT001": 1}, " hat001 ") == "HAT001"
     assert _resolve_key_folded({"HAT001": 1}, "HAT002") is None
+
+
+def test_hold_expiry_and_explicit_release(airline_db):
+    clock = ManualClock()
+    environment = get_environment(airline_db, clock=clock)
+    tools = environment.tools
+    db = tools.db
+    date = "2024-05-16"
+    db.flights["HAT001"].dates[date].available_seats["economy"] = 1
+    args = ("mia_li_3668", "HAT001", date, "economy")
+
+    hold = tools.hold_seat(*args)
+    assert hold.expires_at == clock.now + timedelta(minutes=10)
+    assert (
+        tools.search_direct_flight("PHL", "LGA", date)[0].available_seats["economy"]
+        == 0
+    )
+
+    other = db.users["mia_li_3668"].model_copy(update={"user_id": "other_traveler"})
+    db.users[other.user_id] = other
+    with pytest.raises(ValueError, match="No seats"):
+        tools.hold_seat(other.user_id, *args[1:])
+
+    clock.advance(9)
+    assert tools.hold_seat(*args).expires_at == hold.expires_at
+    clock.advance(1)
+    assert (
+        tools.search_direct_flight("PHL", "LGA", date)[0].available_seats["economy"]
+        == 1
+    )
+
+    tools.hold_seat(*args)
+    released = tools.release_hold(*args)
+    assert released.user_id == "mia_li_3668"
+    assert released.expires_at == clock.now + timedelta(minutes=10)
+    assert (
+        tools.search_direct_flight("PHL", "LGA", date)[0].available_seats["economy"]
+        == 1
+    )
+    with pytest.raises(ValueError, match="No active hold"):
+        tools.release_hold(*args)
+
+
+def test_hold_is_redeemed_by_matching_booking(airline_db, reservation_call):
+    clock = ManualClock()
+    environment = get_environment(airline_db, clock=clock)
+    tools = environment.tools
+    db = tools.db
+    date = "2024-05-16"
+    db.flights["HAT001"].dates[date].available_seats["economy"] = 1
+
+    tools.hold_seat("mia_li_3668", "HAT001", date, "economy")
+    response = environment.get_response(reservation_call)
+
+    assert not response.error
+    assert not db.holds
+    assert db.flights["HAT001"].dates[date].available_seats["economy"] == 0
+
+
+def test_hold_does_not_authorize_additional_passengers(airline_db, reservation_call):
+    clock = ManualClock()
+    environment = get_environment(airline_db, clock=clock)
+    tools = environment.tools
+    date = "2024-05-16"
+    tools.db.flights["HAT001"].dates[date].available_seats["economy"] = 1
+    reservation_call.arguments["passengers"].append(
+        Passenger(first_name="Second", last_name="Traveler", dob="1990-01-01")
+    )
+    reservation_call.arguments["payment_methods"][0].amount = 244
+
+    tools.hold_seat("mia_li_3668", "HAT001", date, "economy")
+    response = environment.get_response(reservation_call)
+
+    assert response.error
+    assert "HATHAT" not in tools.db.reservations

@@ -1,13 +1,15 @@
 """Toolkit for the airline reservation system."""
 
 from copy import deepcopy
-from typing import List, Optional
+from datetime import datetime, timedelta, timezone
+from typing import Callable, List, Optional
 
 from loguru import logger
 
 from tau2.domains.airline.data_model import (
     AirportCode,
     AirportInfo,
+    BookingHold,
     CabinClass,
     Certificate,
     DirectFlight,
@@ -53,9 +55,13 @@ class AirlineTools(ToolKitBase):  # Tools
     db: FlightDB
 
     def __init__(
-        self, db: FlightDB, regional_settings: AirlineRegionalSettings | None = None
+        self,
+        db: FlightDB,
+        regional_settings: AirlineRegionalSettings | None = None,
+        clock: Callable[[], datetime] | None = None,
     ) -> None:
         super().__init__(db)
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.regional_settings = (
             AirlineRegionalSettings.model_validate(regional_settings).model_copy(
                 deep=True
@@ -166,6 +172,91 @@ class AirlineTools(ToolKitBase):  # Tools
             else canonical_amount
         )
 
+    def _active_holds(self, flight_number: str, date: str) -> list[BookingHold]:
+        """Return holds that still reserve inventory at the current wall-clock time."""
+        now = self.clock()
+        return [
+            hold
+            for hold in self.db.holds
+            if hold.flight_number == flight_number
+            and hold.date == date
+            and hold.expires_at > now
+        ]
+
+    def _available_seats(
+        self,
+        flight: FlightDateStatusAvailable,
+        cabin: CabinClass,
+        date: str,
+        flight_number: str,
+    ) -> int:
+        """Return unheld seats, excluding every active hold."""
+        active = sum(
+            hold.cabin == cabin for hold in self._active_holds(flight_number, date)
+        )
+        return flight.available_seats[cabin] - active
+
+    def _seats_available_for_user(
+        self,
+        flight: FlightDateStatusAvailable,
+        cabin: CabinClass,
+        date: str,
+        flight_number: str,
+        user_id: str,
+    ) -> int:
+        """Return capacity after subtracting only other customers' active holds."""
+        other_holds = sum(
+            hold.cabin == cabin and hold.user_id != user_id
+            for hold in self._active_holds(flight_number, date)
+        )
+        return flight.available_seats[cabin] - other_holds
+
+    @is_tool(ToolType.WRITE)
+    def hold_seat(
+        self, user_id: str, flight_number: str, date: str, cabin: CabinClass
+    ) -> BookingHold:
+        """Reserve one seat for ten minutes, returning an existing active hold unchanged."""
+        user = self._get_user(user_id)
+        flight = self._get_flight_instance(flight_number, date)
+        if not isinstance(flight, FlightDateStatusAvailable):
+            raise ValueError("Flight is unavailable")
+        current = [
+            hold
+            for hold in self._active_holds(flight_number, date)
+            if hold.cabin == cabin
+        ]
+        for hold in current:
+            if hold.user_id == user.user_id:
+                return hold
+        if self._available_seats(flight, cabin, date, flight_number) < 1:
+            raise ValueError("No seats available to hold")
+        hold = BookingHold(
+            user_id=user.user_id,
+            flight_number=flight_number,
+            date=date,
+            cabin=cabin,
+            expires_at=self.clock() + timedelta(minutes=10),
+        )
+        self.db.holds.append(hold)
+        return hold
+
+    @is_tool(ToolType.WRITE)
+    def release_hold(
+        self, user_id: str, flight_number: str, date: str, cabin: CabinClass
+    ) -> BookingHold:
+        """Release the caller's active hold early and return the released record."""
+        user = self._get_user(user_id)
+        current = [
+            hold
+            for hold in self._active_holds(flight_number, date)
+            if hold.cabin == cabin and hold.user_id == user.user_id
+        ]
+        if not current:
+            raise ValueError("No active hold found")
+        released = current[0]
+        self.db.holds.remove(released)
+        return released
+
     def _search_direct_flight(
         self,
         date: str,
@@ -201,7 +292,12 @@ class AirlineTools(ToolKitBase):  # Tools
                     status="available",
                     scheduled_departure_time_est=flight.scheduled_departure_time_est,
                     scheduled_arrival_time_est=flight.scheduled_arrival_time_est,
-                    available_seats=flight.dates[date].available_seats,
+                    available_seats={
+                        cabin: self._available_seats(
+                            flight.dates[date], cabin, date, flight.flight_number
+                        )
+                        for cabin in flight.dates[date].available_seats
+                    },
                     prices=flight.dates[date].prices,
                 )
                 results.append(direct_flight)
@@ -309,6 +405,7 @@ class AirlineTools(ToolKitBase):  # Tools
 
         # Update flights and calculate price
         total_price = 0
+        redeemed_holds: list[BookingHold] = []
         all_flights_date_data: list[FlightDateStatusAvailable] = []
 
         for flight_info in flights:
@@ -323,8 +420,15 @@ class AirlineTools(ToolKitBase):  # Tools
                     f"Flight {flight_number} not available on date {flight_info.date}"
                 )
             # Checking seat availability
-            if flight_date_data.available_seats[cabin] < len(passengers):
+            if self._seats_available_for_user(
+                flight_date_data, cabin, flight_info.date, flight_number, user_id
+            ) < len(passengers):
                 raise ValueError(f"Not enough seats on flight {flight_number}")
+            redeemed_holds.extend(
+                hold
+                for hold in self._active_holds(flight_number, flight_info.date)
+                if hold.cabin == cabin and hold.user_id == user_id
+            )
             # Calculate price
             price = flight_date_data.prices[cabin]
             # Update reservation
@@ -377,6 +481,7 @@ class AirlineTools(ToolKitBase):  # Tools
                 user.payment_methods.pop(payment_id)
 
         # Update DB
+        self.db.holds = [hold for hold in self.db.holds if hold not in redeemed_holds]
         for flight_date_data in all_flights_date_data:
             flight_date_data.available_seats[cabin] -= len(passengers)
         self.db.reservations[reservation_id] = reservation
@@ -700,6 +805,7 @@ class AirlineTools(ToolKitBase):  # Tools
 
         # update flights and calculate price
         total_price = 0
+        redeemed_holds: list[BookingHold] = []
         new_flight_dates: list[FlightDateStatusAvailable] = []
         reservation_flights = []
         for flight_info in flights:
@@ -747,10 +853,15 @@ class AirlineTools(ToolKitBase):  # Tools
                 )
                 else 0
             )
-            if flight_date_data.available_seats[cabin] + returned_seats < len(
-                reservation.passengers
-            ):
+            if self._seats_available_for_user(
+                flight_date_data, cabin, flight_info.date, flight_number, user.user_id
+            ) + returned_seats < len(reservation.passengers):
                 raise ValueError(f"Not enough seats on flight {flight_number}")
+            redeemed_holds.extend(
+                hold
+                for hold in self._active_holds(flight_number, flight_info.date)
+                if hold.cabin == cabin and hold.user_id == user.user_id
+            )
             new_flight_dates.append(flight_date_data)
 
             # Calculate price and add to reservation
@@ -785,6 +896,7 @@ class AirlineTools(ToolKitBase):  # Tools
                 old_date.available_seats[previous_cabin] += len(reservation.passengers)
         for new_date in new_flight_dates:
             new_date.available_seats[cabin] -= len(reservation.passengers)
+        self.db.holds = [hold for hold in self.db.holds if hold not in redeemed_holds]
         return reservation
 
     @is_tool(ToolType.WRITE)
