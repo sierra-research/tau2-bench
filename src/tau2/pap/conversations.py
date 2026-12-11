@@ -98,6 +98,7 @@ class ConversationRecord:
     conversation_id: str
     client_id: str
     user_id: str
+    runner: TurnRunner
     events: list[PoppyEvent] = field(default_factory=list)
     requests: dict[str, tuple[str, StoredResponse]] = field(default_factory=dict)
     working: bool = False
@@ -233,7 +234,10 @@ class ConversationStore:
                 return response
             conversation_id = f"cnv_{secrets.token_urlsafe(8)}"
             record = ConversationRecord(
-                conversation_id, identity.client_id, identity.user_id
+                conversation_id,
+                identity.client_id,
+                identity.user_id,
+                self.runner_factory(),
             )
             self.records[conversation_id] = record
             duplicate = self._dedupe(record, "conversations", request_id, body)
@@ -242,8 +246,7 @@ class ConversationStore:
             self._append_message(
                 record, request_id, "user", author, text, data, context
             )
-            runner = self.runner_factory()
-            response = runner.respond(UserMessage(role="user", content=text))
+            response = record.runner.respond(UserMessage(role="user", content=text))
             self._append_message(
                 record,
                 request_id,
@@ -288,8 +291,7 @@ class ConversationStore:
             self._append_message(
                 record, request_id, "user", author, text, data, context
             )
-            runner = self.runner_factory()
-            response = runner.respond(UserMessage(role="user", content=text))
+            response = record.runner.respond(UserMessage(role="user", content=text))
             self._append_message(
                 record,
                 request_id,

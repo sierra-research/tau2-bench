@@ -113,6 +113,29 @@ def test_conversation_lifecycle_and_deduplication():
     assert rejected.json()["error"] == "conversation_closed"
 
 
+def test_conversation_reuses_its_runner_across_messages():
+    runners = []
+
+    def runner_factory():
+        runner = EchoRunner()
+        runners.append(runner)
+        return runner
+
+    app = TestClient(
+        create_app(ConversationStore(runner_factory), UnverifiedSessionValidator())
+    )
+    started = app.post("/poppy/conversations", json=request("Hello"), headers=headers())
+    conversation_id = started.json()["conversation_id"]
+    sent = app.post(
+        f"/poppy/conversations/{conversation_id}/messages",
+        json=request("Next", "req-2"),
+        headers=headers(),
+    )
+
+    assert sent.status_code == 202
+    assert len(runners) == 1
+
+
 def test_version_and_session_are_required():
     app = client()
     unsupported = app.post(
