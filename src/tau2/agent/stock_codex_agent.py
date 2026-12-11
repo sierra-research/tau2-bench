@@ -1,4 +1,4 @@
-"""Stock LLMAgent metadata for a local Codex-subscription gateway."""
+"""Stock LLMAgent metadata for a remote Codex-subscription gateway."""
 
 from dataclasses import dataclass
 from typing import Optional
@@ -36,7 +36,7 @@ class StockCodexAgent(LLMAgent):
         args = dict(llm_args or {})
         if not args.get("api_base") or not args.get("api_key"):
             raise ValueError(
-                "StockCodexAgent requires a local gateway api_base and api_key"
+                "StockCodexAgent requires a configured gateway api_base and api_key"
             )
         args.update(
             {
