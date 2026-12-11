@@ -1,0 +1,118 @@
+"""Reward tests for the retail domain: gold and broken runs.
+
+The four checks are described in tests/test_domains/reward_replay.py.
+"""
+
+import pytest
+
+from tau2.registry import registry
+from tests.test_domains.reward_replay import (
+    accepted_and_changed_db,
+    agent_write_indices,
+    deterministic_reward,
+    drop,
+    gold_actions,
+    initial_environment,
+    with_argument,
+)
+
+DOMAIN = "retail"
+TASKS = {task.id: task for task in registry.get_tasks_loader(DOMAIN)(None)}
+_ENV = initial_environment(DOMAIN, next(iter(TASKS.values())))
+WRITES = {task_id: agent_write_indices(_ENV, task) for task_id, task in TASKS.items()}
+
+# Known failures: xfail(strict=True), so fixing the data or the evaluator makes
+# the test fail until the entry is removed.
+KNOWN_GOLD: dict = {}
+KNOWN_DROP: dict = {
+    ("64", 6): "#499: the reference exchange_delivered_order_items raises on a "
+    "pending order, so it changes nothing (the next action makes the edit)",
+    ("105", 0): "#769 / #499: the reference exchange fails (insufficient gift card "
+    "balance), so the DB target is the unchanged DB",
+    ("110", 1): "new issue: the reference modify_user_address writes the address "
+    "the user already has, so it changes nothing",
+}
+KNOWN_WRONG: dict = {}
+KNOWN_NOTHING: dict = {
+    "105": "#769: the reference exchange fails, so doing nothing matches the DB target",
+}
+# Not defects: dropping the write leaves the same final state by design.
+NOT_APPLICABLE_DROP: dict = {
+    ("22", 1): "22_6 sets the default address back, so 22_1 is a round trip",
+}
+
+# (task id, action index, argument, a value the tool accepts that gold does not use)
+WRONG_ARGUMENTS = [
+    ("6", 5, "new_item_ids", ["1569765161"]),
+    ("11", 4, "item_ids", ["4579334072", "6117189161", "4947717507"]),
+    ("16", 6, "reason", "ordered by mistake"),
+    ("17", 5, "zip", "78713"),
+    ("110", 0, "address2", "Suite 565"),
+]
+
+
+def _params(cases, known):
+    return [
+        pytest.param(
+            case,
+            id=str(case),
+            marks=[pytest.mark.xfail(strict=True, reason=known[case])]
+            if case in known
+            else [],
+        )
+        for case in cases
+    ]
+
+
+@pytest.mark.parametrize("task_id", _params(list(TASKS), KNOWN_GOLD))
+def test_gold_replay_scores_one(task_id):
+    task = TASKS[task_id]
+    assert deterministic_reward(DOMAIN, task, gold_actions(task)) == 1.0
+
+
+@pytest.mark.parametrize(
+    "case",
+    _params(
+        [
+            (task_id, index)
+            for task_id, indexes in WRITES.items()
+            for index in indexes
+            if (task_id, index) not in NOT_APPLICABLE_DROP
+        ],
+        KNOWN_DROP,
+    ),
+)
+def test_dropping_one_agent_write_scores_zero(case):
+    task_id, index = case
+    task = TASKS[task_id]
+    assert deterministic_reward(DOMAIN, task, drop(gold_actions(task), index)) == 0.0
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(
+            case,
+            id=f"{case[0]}-{case[1]}-{case[2]}",
+            marks=[pytest.mark.xfail(strict=True, reason=KNOWN_WRONG[case[:2]])]
+            if case[:2] in KNOWN_WRONG
+            else [],
+        )
+        for case in WRONG_ARGUMENTS
+    ],
+)
+def test_valid_but_wrong_argument_scores_zero(case):
+    task_id, index, argument, value = case
+    task = TASKS[task_id]
+    actions = with_argument(gold_actions(task), index, argument, value)
+    accepted, response = accepted_and_changed_db(DOMAIN, task, actions, index)
+    assert accepted, f"the changed call must succeed and change the DB: {response}"
+    assert deterministic_reward(DOMAIN, task, actions) == 0.0
+
+
+@pytest.mark.parametrize(
+    "task_id",
+    _params([task_id for task_id, indexes in WRITES.items() if indexes], KNOWN_NOTHING),
+)
+def test_doing_nothing_scores_zero_when_gold_writes(task_id):
+    assert deterministic_reward(DOMAIN, TASKS[task_id], []) == 0.0
