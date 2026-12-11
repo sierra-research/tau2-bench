@@ -1,6 +1,7 @@
 # Copyright Sierra
+from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from tau2.data_model.tasks import Task
 from tau2.domains.airline.data_model import FlightDB
@@ -20,6 +21,7 @@ def get_environment(
     solo_mode: bool = False,
     policy: str | None = None,
     regional_settings: AirlineRegionalSettings | None = None,
+    clock: Callable[[], datetime] | None = None,
 ) -> Environment:
     if solo_mode:
         raise ValueError("Airline domain does not support solo mode")
@@ -27,7 +29,7 @@ def get_environment(
         db = FlightDB.load(AIRLINE_DB_PATH)
     else:
         db = db.model_copy(deep=True)
-    tools = AirlineTools(db, regional_settings=regional_settings)
+    tools = AirlineTools(db, regional_settings=regional_settings, clock=clock)
     if policy is None:
         with open(AIRLINE_POLICY_PATH, "r") as fp:
             policy = fp.read()
