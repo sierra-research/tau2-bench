@@ -12,7 +12,12 @@ from typing import Any, Optional
 
 import httpx
 import litellm
-from litellm import completion, completion_cost
+from litellm import (
+    CustomStreamWrapper,
+    completion,
+    completion_cost,
+    stream_chunk_builder,
+)
 from litellm.caching.caching import Cache
 from litellm.main import ModelResponse, Usage
 from loguru import logger
@@ -719,6 +724,8 @@ def _generate_once(
             tool_choice=tool_choice,
             **kwargs,
         )
+        if isinstance(response, CustomStreamWrapper):
+            response = stream_chunk_builder(list(response), messages=litellm_messages)
     except Exception as e:
         logger.error(e)
         raise e
