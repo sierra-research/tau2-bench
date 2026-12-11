@@ -2,9 +2,9 @@ import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from tau2.agent.codex_gateway import CodexSubscriptionGateway
 from tau2.agent.llm_agent import LLMAgent
-from tau2.agent.stock_codex_agent import CODEX_MODEL, StockCodexAgent
+from tau2.agent.remote_gateway import RemoteGateway
+from tau2.agent.stock_gateway_agent import DEFAULT_TARGET_MODEL, StockGatewayAgent
 from tau2.data_model.message import UserMessage
 
 
@@ -40,7 +40,7 @@ class FakeChatGPT(BaseHTTPRequestHandler):
             "object": "response",
             "created_at": 1796949000,
             "status": "completed",
-            "model": CODEX_MODEL,
+            "model": DEFAULT_TARGET_MODEL,
             "output": [item],
             "usage": {"input_tokens": 10, "output_tokens": 2, "total_tokens": 12},
         }
@@ -87,10 +87,10 @@ def _stock_prompt() -> str:
 
 
 def test_stock_agent_preserves_llm_agent_prompt():
-    agent = StockCodexAgent(
+    agent = StockGatewayAgent(
         tools=[],
         domain_policy="STOCK POLICY",
-        llm=CODEX_MODEL,
+        llm=DEFAULT_TARGET_MODEL,
         llm_args={"api_base": "http://127.0.0.1:9000", "api_key": "local"},
     )
 
@@ -101,15 +101,15 @@ def test_stock_prompt_and_response_pass_through_gateway():
     server = HTTPServer(("127.0.0.1", 0), FakeChatGPT)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     remote = FakeRemoteGateway()
-    gateway = CodexSubscriptionGateway(
+    gateway = RemoteGateway(
         gateway_client=remote,
         base_url=f"http://127.0.0.1:{server.server_port}",
     )
     try:
-        agent = StockCodexAgent(
+        agent = StockGatewayAgent(
             tools=[],
             domain_policy="STOCK POLICY",
-            llm=CODEX_MODEL,
+            llm=DEFAULT_TARGET_MODEL,
             llm_args={"api_base": gateway.api_base, "api_key": gateway.api_key},
             session_id="test-session",
         )
@@ -125,8 +125,8 @@ def test_stock_prompt_and_response_pass_through_gateway():
     assert response.content == "OK", response.raw_data
     assert response.cost is None
     assert response.raw_data["provider"] == "codex_subscription_gateway"
-    assert response.raw_data["requested_model"] == CODEX_MODEL
-    assert response.raw_data["observed_model"] == CODEX_MODEL
+    assert response.raw_data["requested_model"] == DEFAULT_TARGET_MODEL
+    assert response.raw_data["observed_model"] == DEFAULT_TARGET_MODEL
     assert FakeChatGPT.path_seen == f"/runs/{gateway.run_id}/openai/responses"
     assert FakeChatGPT.authorization_seen == f"Bearer {gateway.api_key}"
     assert len(FakeChatGPT.seen["input"]) == 1

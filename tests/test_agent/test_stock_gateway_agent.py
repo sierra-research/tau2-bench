@@ -11,13 +11,10 @@ from tau2.agent.remote_gateway import (
     RemoteGateway,
     RemoteGatewayError,
 )
-from tau2.agent.stock_codex_agent import StockCodexAgent
 from tau2.agent.stock_gateway_agent import (
-    ANTHROPIC_MODEL_ALIASES,
-    CODEX_MODEL,
-    SUPPORTED_TARGET_MODELS,
+    DEFAULT_TARGET_MODEL,
     StockGatewayAgent,
-    resolve_target_model,
+    model_spec,
 )
 from tau2.data_model.message import UserMessage
 
@@ -98,48 +95,40 @@ def _stock_prompt() -> str:
 
 
 @pytest.mark.parametrize(
-    ("alias", "provider", "provider_model"),
+    ("alias", "provider", "provider_model", "wire_model"),
     [
-        ("gpt-6-luna", "openai", "gpt-6-luna"),
-        ("gpt-6.1-sol", "openai", "gpt-6.1-sol"),
-        ("gpt-6.2-sol", "openai", "gpt-6.2-sol"),
-        ("haiku-5.5", "anthropic", "claude-haiku-5-5"),
-        ("sonnet-5.5", "anthropic", "claude-sonnet-5-5"),
-        ("opus-5.5", "anthropic", "claude-opus-5-5"),
+        ("gpt-6-luna", "openai", "gpt-6-luna", "openai/responses/gpt-6-luna"),
+        ("gpt-6.1-sol", "openai", "gpt-6.1-sol", "openai/responses/gpt-6.1-sol"),
+        ("gpt-6.2-sol", "openai", "gpt-6.2-sol", "openai/responses/gpt-6.2-sol"),
+        ("haiku-5.5", "anthropic", "claude-haiku-5-5", "anthropic/claude-haiku-5-5"),
+        ("sonnet-5.5", "anthropic", "claude-sonnet-5-5", "anthropic/claude-sonnet-5-5"),
+        ("opus-5.5", "anthropic", "claude-opus-5-5", "anthropic/claude-opus-5-5"),
     ],
 )
-def test_target_model_mapping(alias, provider, provider_model):
-    target = resolve_target_model(alias)
+def test_target_model_mapping(alias, provider, provider_model, wire_model):
+    actual_provider, actual_model, actual_wire = model_spec(alias)
 
-    assert target.id == alias
-    assert target.provider == provider
-    assert target.provider_model == provider_model
-    assert set(SUPPORTED_TARGET_MODELS) == {
-        "gpt-6-luna",
-        "gpt-6.1-sol",
-        "gpt-6.2-sol",
-        *ANTHROPIC_MODEL_ALIASES,
-    }
+    assert actual_provider == provider
+    assert actual_model == provider_model
+    assert actual_wire == wire_model
 
 
-def test_explicit_provider_models_and_legacy_default():
-    assert resolve_target_model(None).provider_model == CODEX_MODEL
-    assert resolve_target_model("openai/responses/gpt-custom").litellm_model == (
+def test_explicit_provider_models_and_default():
+    assert model_spec(None)[1] == DEFAULT_TARGET_MODEL
+    assert model_spec("openai/responses/gpt-custom")[2] == (
         "openai/responses/gpt-custom"
     )
-    assert resolve_target_model("openai/gpt-custom").provider_model == "gpt-custom"
-    assert resolve_target_model("anthropic/claude-custom").litellm_model == (
-        "anthropic/claude-custom"
-    )
-    legacy = StockCodexAgent(
+    assert model_spec("openai/gpt-custom")[1] == "gpt-custom"
+    assert model_spec("anthropic/claude-custom")[2] == ("anthropic/claude-custom")
+    legacy = StockGatewayAgent(
         tools=[],
         domain_policy="STOCK POLICY",
-        llm=CODEX_MODEL,
+        llm=DEFAULT_TARGET_MODEL,
         llm_args={"api_base": "http://127.0.0.1:9000", "api_key": "local"},
     )
     assert legacy.system_prompt == _stock_prompt()
     with pytest.raises(ValueError, match="Unsupported gateway model"):
-        resolve_target_model("unsupported")
+        model_spec("unsupported")
 
 
 def test_openai_agent_preserves_stock_prompt_and_uses_responses_wire():
