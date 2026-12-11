@@ -1,0 +1,1 @@
+"""Personal Agent Protocol adapters."""
