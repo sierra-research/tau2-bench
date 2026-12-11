@@ -29,7 +29,7 @@ KNOWN_DROP: dict = {
     "pending order, so it changes nothing (the next action makes the edit)",
     ("105", 0): "#769 / #499: the reference exchange fails (insufficient gift card "
     "balance), so the DB target is the unchanged DB",
-    ("110", 1): "new issue: the reference modify_user_address writes the address "
+    ("110", 1): "#840: the reference modify_user_address writes the address "
     "the user already has, so it changes nothing",
 }
 KNOWN_WRONG: dict = {}
