@@ -1,6 +1,8 @@
 import json
+import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -310,3 +312,26 @@ def test_anthropic_prompt_and_response_pass_through_gateway():
             "content": [{"type": "text", "text": "Reply with exactly OK."}],
         }
     ]
+
+
+def test_admin_client_uses_ssh_without_local_token_file():
+    with patch("tau2.agent.remote_gateway.subprocess.run") as run:
+        run.return_value = subprocess.CompletedProcess([], 0)
+        client = GatewayAdminClient(
+            "http://127.0.0.1:18780",
+            ("openai",),
+            ssh_host="dev-vm",
+        )
+        client.register("tau2-offline", "fake-run-token", ["openai"])
+        client.unregister("tau2-offline")
+
+        first = run.call_args_list[0]
+        assert "dev-vm" in first.args[0]
+        assert json.loads(first.kwargs["input"]) == [
+            "PUT",
+            "tau2-offline",
+            {"token": "fake-run-token", "providers": ["openai"]},
+        ]
+        assert (
+            run.call_args_list[1].kwargs["input"] == '["DELETE", "tau2-offline", null]'
+        )
