@@ -3283,6 +3283,14 @@ class TestSubmitInterestDiscrepancyReportParity:
             },
         )
 
+    def test_submitted_report_is_queryable(self, environment):
+        assert "Submitted Successfully" in self._submit(environment, 50).content
+        db = environment.tools.db
+        table = "interest_discrepancy_reports"
+        result = query_database_tool(table, '{"account_id": "sav_001"}', db=db)
+        assert "amount_difference: 50" in result
+        assert not query_db(table, db=db, account_id="other")
+
     def test_amount_affects_db_hash(self, base_knowledge_db):
         def submit(amount):
             env = _create_test_environment(base_knowledge_db.model_copy(deep=True))
