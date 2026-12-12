@@ -137,6 +137,8 @@ class TransactionalDB(DB):
     payment_history: DatabaseTable = Field(default_factory=DatabaseTable)
     # Debit card disputes: formal disputes filed for debit card transactions (Regulation E)
     debit_card_disputes: DatabaseTable = Field(default_factory=DatabaseTable)
+    # Interest discrepancies submitted for investigation
+    interest_discrepancy_reports: DatabaseTable = Field(default_factory=DatabaseTable)
 
     def get_statistics(self) -> Dict[str, Any]:
         """Get statistics about the database."""
@@ -168,4 +170,7 @@ class TransactionalDB(DB):
                 self.credit_limit_increase_requests.data
             ),
             "num_payment_history": len(self.payment_history.data),
+            "num_interest_discrepancy_reports": len(
+                self.interest_discrepancy_reports.data
+            ),
         }

@@ -3270,6 +3270,51 @@ class TestGetDebitCardsByAccountIdParity:
 class TestSubmitInterestDiscrepancyReportParity:
     """Verify submit_interest_discrepancy_report_7294 matches tau-knowledge checks."""
 
+    def _submit(self, env, amount, account_id="sav_001"):
+        return call_discoverable_agent(
+            env,
+            "submit_interest_discrepancy_report_7294",
+            {
+                "account_id": account_id,
+                "user_id": "user_001",
+                "expected_apy": 2.5,
+                "actual_apy": 1.5,
+                "amount_difference": amount,
+            },
+        )
+
+    def test_amount_affects_db_hash(self, base_knowledge_db):
+        def submit(amount):
+            env = _create_test_environment(base_knowledge_db.model_copy(deep=True))
+            assert "Submitted Successfully" in self._submit(env, amount).content
+            return env.get_db_hash()
+
+        original = submit(50)
+        assert original == submit(50.0)
+        assert original != submit(50.01)
+
+    def test_second_report_affects_db_hash(self, environment):
+        db = environment.tools.db
+        db.accounts.data["sav_002"] = {
+            **db.accounts.data["sav_001"],
+            "account_id": "sav_002",
+        }
+        assert "Submitted Successfully" in self._submit(environment, 50).content
+        first_hash = environment.get_db_hash()
+        second = self._submit(environment, 30, "sav_002")
+        assert "Submitted Successfully" in second.content
+        assert environment.get_db_hash() != first_hash
+        assert db.get_statistics()["num_interest_discrepancy_reports"] == 2
+
+    @pytest.mark.parametrize("amount", [50, 60])
+    def test_duplicate_does_not_claim_a_new_write(self, environment, amount):
+        assert "Submitted Successfully" in self._submit(environment, 50).content
+        first_hash = environment.get_db_hash()
+        assert "Could not save" in self._submit(environment, amount).content
+        assert environment.get_db_hash() == first_hash
+        (report,) = environment.tools.db.interest_discrepancy_reports.data.values()
+        assert report["amount_difference"] == 50
+
     def test_account_not_found(self, environment: Environment):
         """tau-knowledge checks account existence."""
         resp = call_discoverable_agent(
