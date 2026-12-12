@@ -5,7 +5,7 @@ feat(leaderboard): add MiniCPM-o 5.0 (ModelBest) voice-v1 submission
 Adds a three-domain English voice (`voice-v1`) leaderboard submission for
 **MiniCPM-o 5.0**, developed by [ModelBest](https://modelbest.cn) (面壁智能).
 
-The evaluated system is a CPM Harness voice agent with MiniCPM-o 5.0 as
+The evaluated system is a CPM-o Desktop voice agent with MiniCPM-o 5.0 as
 the front-end voice model and gpt-6-astra (medium) as the backend model
 for delegated tool work.
 
@@ -33,7 +33,7 @@ audio for every scored call (1,487 files, 4.2 GB).
 | Item | Value |
 |---|---|
 | Benchmark | `voice-v1` (English frame `english-base-v1`) |
-| Agent | `minicpm_o5` — CPM Harness |
+| Agent | `minicpm_o5` — CPM-o Desktop |
 | User simulator | `openai/gpt-5.5`, reasoning low (v1.1) |
 | Interruption / backchannel | `gpt-5.4-mini` |
 | Semantic judge | `gpt-5.5`, low |
@@ -50,7 +50,7 @@ unchanged (`modified_prompts: false`, `omitted_questions: false`). This
 entry is custom for two reasons:
 
 1. **Provider**: The submitted trajectories were produced by an earlier
-   build of the harness that routed the model's tool calls to τ² over a
+   build of the CPM-o Desktop agent that routed the model's tool calls to τ² over a
    local tool bridge. The tools were executed by τ²'s orchestrator in the
    official environment — the same execution path and scoring as the
    standard tool-call flow — but the transport required a co-located
