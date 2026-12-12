@@ -1,0 +1,69 @@
+{
+  "model_name": "Corin Memory Router",
+  "model_organization": "Corin AI",
+  "submitting_organization": "Corin AI",
+  "submission_date": "2026-12-12",
+  "submission_type": "custom",
+  "modality": "text",
+  "contact_info": {
+    "email": "corin@corin.ai",
+    "name": "Corin Engineering",
+    "github": "0xamlab"
+  },
+  "results": {
+    "retail": {
+      "pass_1": 84.64912280701753,
+      "pass_2": 78.0701754385965,
+      "pass_3": 74.78070175438597,
+      "pass_4": 72.80701754385966
+    },
+    "airline": {
+      "pass_1": 84.5,
+      "pass_2": 80.66666666666666,
+      "pass_3": 79.0,
+      "pass_4": 78.0
+    },
+    "telecom": {
+      "pass_1": 91.8859649122807,
+      "pass_2": 85.96491228070175,
+      "pass_3": 81.35964912280701,
+      "pass_4": 77.19298245614034
+    }
+  },
+  "is_new": true,
+  "trajectories_available": true,
+  "trajectory_files": {
+    "airline": "airline_results.json",
+    "retail": "retail_results.json",
+    "telecom": "telecom_results.json"
+  },
+  "references": [
+    {
+      "title": "Corin Enterprise Agentic Platform",
+      "url": "https://corin.ai",
+      "type": "documentation"
+    },
+    {
+      "title": "Verified Trajectory Archive (GitHub Release)",
+      "url": "https://github.com/0xamlab/corin-benchmark-evidence/releases/tag/v2026.12.12",
+      "type": "github"
+    }
+  ],
+  "methodology": {
+    "evaluation_date": "2026-12-11",
+    "tau2_bench_version": "1.0.1 (evaluated at d922290 on identical v1.0.1 task definitions)",
+    "user_simulator": "gpt-4.1-2025-04-14",
+    "notes": "Corin Memory Router (corin_memory_agent) uses OpenRouter dynamic multi-LLM routing (openai/gpt-6.2-sol, medium reasoning effort) with a cross-turn typed working-memory scratchpad and policy precondition verifier. Evaluated across all 278 Core 3 tasks (50 airline, 114 retail, 114 telecom; byte-identical to v1.0.1) for 4 trials each (1,112 trajectories, seed 300, 0 agent errors) with gpt-4.1-2025-04-14 user simulator (temperature 0.0).",
+    "verification": {
+      "modified_prompts": true,
+      "omitted_questions": false,
+      "details": "Custom agent adapter (corin_memory_agent) adds structured cross-turn working-memory state tracking and policy precondition verification on the agent side. Domain policies, tool schemas, user simulator prompts, and all official v1.0.1 task definitions are unmodified."
+    }
+  },
+  "model_release": {
+    "release_date": "2026-12-11",
+    "announcement_url": "https://corin.ai",
+    "announcement_title": "Corin Memory Router"
+  },
+  "reasoning_effort": "medium"
+}
