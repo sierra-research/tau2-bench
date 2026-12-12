@@ -997,9 +997,9 @@ reviewers `soham-sierra` and `zyteka` and deployment branches limited to
 **`trajectory-upload`** ([Upload trajectories](#upload-trajectories-with-the-workflow)
 and [Sync Submissions to S3](../.github/workflows/sync-submissions-s3.yml)):
 
-- `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, as environment secrets only.
-  Keep no repository-level secrets with these names, so no other workflow can
-  read the keys.
+- `AWS_TRAJECTORY_UPLOAD_ROLE_ARN`, a repository variable naming the AWS role
+  both workflows assume through GitHub OIDC. The role trusts only jobs in this
+  environment, so no other workflow or branch can use it. No AWS keys are stored.
 
 ## Questions?
 
