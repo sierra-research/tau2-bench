@@ -290,6 +290,7 @@ def add_run_args(parser):
             "qwen",
             "avartha_pipecat",
             "atoms",
+            "alice",
             "phonic",
             "apriel",
             "smallest",

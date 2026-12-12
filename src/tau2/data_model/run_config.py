@@ -104,6 +104,7 @@ class AudioNativeConfig(BaseModel):
         "qwen",
         "avartha_pipecat",
         "atoms",
+        "alice",
         "phonic",
         "apriel",
         "smallest",
