@@ -5,7 +5,8 @@ import pytest
 
 from tau2.data_model.message import AssistantMessage, ToolCall, UserMessage
 from tau2.environment.tool import Tool
-from tau2.gym.gym_agent import GymAgent, GymAgentState
+from tau2.gym import gym_agent
+from tau2.gym.gym_agent import GymAgent, GymAgentState, GymUser, GymUserState
 
 from .utils import timeout
 
@@ -224,3 +225,55 @@ if __name__ == "__main__":
     t.test_get_init_state()
     t.test_observation_property()
     print("✅ All GymAgent unit tests passed!")
+
+
+class TestTurnIsAnnouncedAfterTheObservation:
+    """reset() and step() poll the turn flag, then read the observation without the lock.
+
+    The flag must therefore only say "your turn" once the new observation is stored.
+    Otherwise a reader that wins the race gets the previous observation (step) or an
+    empty one (reset).
+    """
+
+    @staticmethod
+    def _run(participant, state, turn_flag, monkeypatch):
+        seen_while_copying = []
+
+        def copy_and_look(messages):
+            seen_while_copying.append(turn_flag())
+            return list(messages)
+
+        monkeypatch.setattr(gym_agent, "deepcopy", copy_and_look)
+        thread = threading.Thread(
+            target=participant.generate_next_message,
+            args=(UserMessage(role="user", content="Hello!"), state),
+            daemon=True,
+        )
+        thread.start()
+        while not turn_flag():
+            time.sleep(0.01)
+        return seen_while_copying, thread
+
+    @timeout(10)
+    def test_agent(self, monkeypatch):
+        agent = make_agent()
+        seen, thread = self._run(
+            agent, make_state(), lambda: agent.is_agent_turn, monkeypatch
+        )
+
+        assert seen == [False]
+        assert [m.content for m in agent.observation] == ["Hello!"]
+        agent.set_action(AssistantMessage(role="assistant", content="Hi"))
+        thread.join()
+
+    @timeout(10)
+    def test_user(self, monkeypatch):
+        user = GymUser()
+        seen, thread = self._run(
+            user, GymUserState(messages=[]), lambda: user.is_user_turn, monkeypatch
+        )
+
+        assert seen == [False]
+        assert [m.content for m in user.observation] == ["Hello!"]
+        user.set_action(UserMessage(role="user", content="Hi"))
+        thread.join()
