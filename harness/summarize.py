@@ -66,8 +66,8 @@ def main() -> None:
     rows = []
     per_model_task: dict[str, dict[str, list[int]]] = defaultdict(lambda: defaultdict(list))
 
-    for sim_path in sorted(args.runs.glob("*/*/trial_*/simulation.json")):
-        model = sim_path.parts[-4]
+    for sim_path in sorted(args.runs.glob("*/*/task_*/trial_*/simulation.json")):
+        model = sim_path.parts[-5]
         task = sim_path.parts[-3].replace("task_", "")
         reward, data = load_reward(sim_path)
         per_model_task[model][task].append(reward)

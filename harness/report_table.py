@@ -67,12 +67,12 @@ def main() -> None:
     records: dict[str, dict[str, list[tuple[int, str]]]] = collections.defaultdict(
         lambda: collections.defaultdict(list)
     )
-    paths = sorted(args.runs.glob("*/*/trial_*/simulation.json"))
+    paths = sorted(args.runs.glob("*/*/task_*/trial_*/simulation.json"))
     if not paths:
         raise SystemExit(f"No simulation.json under {args.runs}")
 
     for path in paths:
-        model = path.parts[-4]
+        model = path.parts[-5]
         if args.model and model != args.model:
             continue
         task = path.parts[-3].replace("task_", "")
