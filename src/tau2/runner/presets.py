@@ -1,5 +1,6 @@
 """Resolve published benchmark matrices into ordinary runner configurations."""
 
+import copy
 import hashlib
 import json
 from pathlib import Path
@@ -19,6 +20,7 @@ from tau2.config import (
     ELICITATION_DOMAINS,
 )
 from tau2.data_model.benchmark import (
+    OPERATIONAL_CONDITION_FIELDS,
     BenchmarkFrame,
     BenchmarkManifest,
     BenchmarkModel,
@@ -27,6 +29,7 @@ from tau2.data_model.benchmark import (
     BenchmarkSelection,
     CellFrame,
     call_mode_tag,
+    differing_evaluation_fields,
     encode_conditions,
 )
 from tau2.data_model.run_config import AudioNativeConfig
@@ -468,24 +471,50 @@ def verify_frame(frame: BenchmarkFrame, name: str = "voice") -> None:
         verify_subset(load_subset(reference.name))
 
 
+def _operational_values(config) -> dict:
+    return {field: getattr(config, field) for field in OPERATIONAL_CONDITION_FIELDS}
+
+
+def _with_operational_values(config, values: dict):
+    """Return config using these scheduling, retry, and logging values."""
+    if _operational_values(config) == values:
+        return config
+    updated = config.model_copy(deep=True)
+    for field, value in values.items():
+        setattr(updated, field, copy.deepcopy(value))
+    return updated
+
+
 def extend_plan(previous: BenchmarkPlan, requested: BenchmarkPlan) -> BenchmarkPlan:
     """Resume the union of requested tasks while retaining all completed calls."""
     if previous.frame != requested.frame:
         raise ValueError(
             "Cannot resume a different benchmark frame at the same output path"
         )
-    fingerprints = {
-        config.benchmark.condition_fingerprint
-        for config in previous.configs + requested.configs
-    }
-    if len(fingerprints) != 1:
+    # The first snapshot is the identity used by scoring and the results
+    # checkpoint. Replacing it with a new concurrency or log level would split
+    # one run into two fingerprints. An empty recorded plan has no snapshot.
+    if not previous.configs:
         raise ValueError(
             "Cannot resume different effective benchmark conditions; use a new output path"
+        )
+    anchor = previous.configs[0].benchmark
+    differing: list[str] = []
+    for config in previous.configs + requested.configs:
+        differing.extend(
+            differing_evaluation_fields(anchor.conditions, config.benchmark.conditions)
+        )
+    if differing:
+        names = ", ".join(dict.fromkeys(differing))
+        raise ValueError(
+            "Cannot resume different effective benchmark conditions; use a new output path "
+            f"({names})"
         )
     by_cell = {(config.language, config.domain): config for config in previous.configs}
     for config in requested.configs:
         key = (config.language, config.domain)
         old = by_cell.get(key)
+        config = config.model_copy(deep=True)
         if old is not None:
             local_ids = dict(zip(old.benchmark.selected_task_ids, old.task_ids))
             local_ids.update(zip(config.benchmark.selected_task_ids, config.task_ids))
@@ -494,12 +523,24 @@ def extend_plan(previous: BenchmarkPlan, requested: BenchmarkPlan) -> BenchmarkP
                 for task_id in config.benchmark.canonical_task_ids
                 if task_id in local_ids
             ]
-            config = config.model_copy(deep=True)
             config.task_ids = [local_ids[task_id] for task_id in selected]
-            config.benchmark = config.benchmark.model_copy(
-                update={"selected_task_ids": selected}
-            )
+        else:
+            selected = list(config.benchmark.selected_task_ids)
+        config.benchmark = config.benchmark.model_copy(
+            update={
+                "selected_task_ids": selected,
+                "conditions": anchor.conditions.model_copy(deep=True),
+                "condition_fingerprint": anchor.condition_fingerprint,
+            }
+        )
         by_cell[key] = config
+    # Cells already on disk are part of this process. One command has one set
+    # of scheduling, retry, and logging flags, including those cells.
+    requested_ops = [_operational_values(config) for config in requested.configs]
+    if requested_ops and all(item == requested_ops[0] for item in requested_ops):
+        shared_ops = requested_ops[0]
+        for key, config in by_cell.items():
+            by_cell[key] = _with_operational_values(config, shared_ops)
     configs = [
         by_cell[(cell.language, cell.domain)]
         for cell in requested.frame.cells
