@@ -88,6 +88,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   excluded. `VerdictFingerprint` gains `input_error_units`, so voice-v2
   packages prepared before this change must be re-prepared.
 
+### Fixed
+- Retail task 105 asked the agent to exchange two tea kettles for a $21.10 price
+  difference paid from a gift card holding $17.00, which `exchange_delivered_order_items`
+  rejects. The task's expected outcome (database unchanged) already matched a
+  refusal, but its NL assertion required the exchange, so a correct refusal could
+  never pass. The assertion now expects an explanation of the insufficient balance
+  and no exchange, and the simulated user no longer accepts a partial exchange or
+  another payment method.
+
 ## [2.0.0] - 2026-10-19
 
 > **⚠️ Scoring change — scores are not comparable with 1.x.** Communication checks,
