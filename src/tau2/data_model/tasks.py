@@ -255,7 +255,9 @@ class RewardType(str, Enum):
       (per `Action.compare_with_tool_call`). The only reward type that
       makes the action list a hard requirement — promotes it to the
       assumed-unique correct trajectory. Used in a few
-      `banking_knowledge` tasks; not used in airline/retail/telecom.
+      `banking_knowledge` tasks; not used in released airline/retail/telecom.
+      The separate `retail_handoff` task set checks execution order and
+      supports either retail authentication route instead of exact matching.
 
     See `docs/evaluation.md`.
     """
@@ -363,6 +365,13 @@ class TaskIssue(BaseModel):
         return "\n".join(lines)
 
 
+class RetailHandoffChecks(BaseModel):
+    """Language checks that require different evidence from ordinary dialogue."""
+
+    confirmation: str = Field(min_length=1)
+    summary: str = Field(min_length=1)
+
+
 class EvaluationCriteria(BaseModel):
     """
     Evaluation criteria for a task. Sent to the evaluator.
@@ -424,6 +433,25 @@ class EvaluationCriteria(BaseModel):
         ),
     ]
 
+    retail_handoff_user_id: str | None = Field(
+        default=None,
+        min_length=1,
+        exclude_if=lambda value: value is None,
+        description=(
+            "Opt into ordered Retail buyer lookup, order verification and confirmed "
+            "handoff. End text sessions after the successful transfer announcement."
+        ),
+    )
+    retail_handoff_checks: RetailHandoffChecks | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
+    nl_diagnostics: dict[str, str] = Field(
+        default_factory=dict,
+        exclude_if=lambda value: not value,
+        description="Named language checks reported separately, never multiplied into reward.",
+    )
+
     reward_basis: Annotated[
         list[RewardType],
         Field(
@@ -435,6 +463,13 @@ class EvaluationCriteria(BaseModel):
             default_factory=lambda: [RewardType.DB, RewardType.COMMUNICATE],
         ),
     ]
+
+    @property
+    def required_nl_assertions(self) -> list[str]:
+        checks = self.retail_handoff_checks
+        if checks:
+            return [checks.confirmation, *(self.nl_assertions or []), checks.summary]
+        return self.nl_assertions or []
 
     def __str__(self) -> str:
         lines = []
@@ -456,10 +491,13 @@ class EvaluationCriteria(BaseModel):
             lines.extend(
                 [textwrap.indent(info, "\t") for info in self.communicate_info]
             )
-        if self.nl_assertions is not None:
+        if self.required_nl_assertions:
             lines.append("NL Assertions:")
             lines.extend(
-                [textwrap.indent(assertion, "\t") for assertion in self.nl_assertions]
+                [
+                    textwrap.indent(assertion, "\t")
+                    for assertion in self.required_nl_assertions
+                ]
             )
         return "\n".join(lines)
 
@@ -477,9 +515,7 @@ class EvaluationCriteria(BaseModel):
         num_env_assertions = (
             len(self.env_assertions) if self.env_assertions is not None else 0
         )
-        num_nl_assertions = (
-            len(self.nl_assertions) if self.nl_assertions is not None else 0
-        )
+        num_nl_assertions = len(self.required_nl_assertions)
         return {
             "num_agent_actions": num_agent_actions,
             "num_user_actions": num_user_actions,

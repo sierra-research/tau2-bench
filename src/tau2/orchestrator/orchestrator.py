@@ -27,10 +27,12 @@ from tau2.data_model.message import (
 )
 from tau2.data_model.simulation import SimulationRun, TerminationReason
 from tau2.data_model.tasks import EnvFunctionCall, InitializationData, Task
+from tau2.domains.retail_handoff import handoff_complete
 from tau2.environment.environment import Environment, EnvironmentInfo
 from tau2.orchestrator.modes import CommunicationMode
 from tau2.user.user_simulator import DummyUser, UserSimulator, UserState
 from tau2.user.user_simulator_base import (
+    TRANSFER,
     HalfDuplexUser,
     UserError,
     is_valid_user_history_message,
@@ -576,6 +578,7 @@ class Orchestrator(BaseOrchestrator[AgentT, UserT, Message]):
                     self.termination_reason = TerminationReason.AGENT_STOP
             # Last message is a user message
             elif isinstance(last_message, UserMessage):
+                self._filter_early_transfer(last_message, message_history[:-1])
                 self.from_role = Role.USER
                 if not last_message.is_tool_call():  # Last message is for the agent
                     self.to_role = Role.AGENT
@@ -752,6 +755,26 @@ class Orchestrator(BaseOrchestrator[AgentT, UserT, Message]):
                     f"{self.from_role.value} can only send tool calls. {self.message}"
                 )
 
+    def _filter_early_transfer(
+        self, message: UserMessage, history: list[Message]
+    ) -> None:
+        """A caller accepting a transfer is not proof that the agent performed it."""
+        criteria = self.task.evaluation_criteria
+        if (
+            self.domain == "retail"
+            and criteria is not None
+            and criteria.retail_handoff_user_id
+            and not message.is_tool_call()
+            and message.content
+            and TRANSFER in message.content
+            and not handoff_complete(history)
+        ):
+            # The simulator also keeps this message in its history. Preserve its
+            # words and any other stop signals; never send an empty turn.
+            message.content = (
+                message.content.replace(TRANSFER, "").strip() or "Please continue."
+            )
+
     def _check_termination(self) -> None:
         """
         Check for half-duplex specific termination conditions.
@@ -760,6 +783,18 @@ class Orchestrator(BaseOrchestrator[AgentT, UserT, Message]):
         """
         # Skip termination checks if we're waiting for environment to respond
         if self.to_role == Role.ENV:
+            return
+
+        # Do not wait for a simulated caller to acknowledge an announced handoff.
+        criteria = self.task.evaluation_criteria
+        if (
+            self.domain == "retail"
+            and criteria is not None
+            and criteria.retail_handoff_user_id
+            and handoff_complete(self.trajectory)
+        ):
+            self.done = True
+            self.termination_reason = TerminationReason.AGENT_STOP
             return
 
         if self.step_count >= self.max_steps:
@@ -858,6 +893,7 @@ class Orchestrator(BaseOrchestrator[AgentT, UserT, Message]):
             user_msg, self.user_state = self.user.generate_next_message(
                 self.message, self.user_state
             )
+            self._filter_early_transfer(user_msg, self.trajectory)
             user_msg.validate()
             if UserSimulator.is_stop(user_msg):
                 self.done = True

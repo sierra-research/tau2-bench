@@ -20,7 +20,7 @@ required of the agent, this page is for you.
   check.
 - The agent is required to match `actions` *only* when `RewardType.ACTION`
   is in `reward_basis` (used in a small subset of `banking_knowledge`
-  tasks; **not used at all** in airline / retail / telecom). When that
+  tasks; not used in the released airline / retail / telecom sets). When that
   flag is set, the listed actions are treated as the assumed-unique
   correct trajectory — which is a strong assumption and is why most
   τ-bench tasks deliberately do not use it.
@@ -34,7 +34,7 @@ required of the agent, this page is for you.
 ## The task schema, in plain English
 
 A task's `evaluation_criteria` (see
-[`src/tau2/data_model/tasks.py`](../src/tau2/data_model/tasks.py)) has five
+[`src/tau2/data_model/tasks.py`](../src/tau2/data_model/tasks.py)) has five core
 fields:
 
 | Field | What it is | When it gates the reward |
@@ -59,6 +59,39 @@ The final reward is the product. So if `reward_basis = [DB, COMMUNICATE]`,
 the reward is `db_reward * communicate_reward`. `actions` is consumed
 silently by `EnvironmentEvaluator` to set up the target environment, but
 the agent's tool-call trajectory is never directly compared to it.
+
+## Opt-in retail handoff example
+
+The `retail_handoff` task set is separate from the released retail population.
+Task `115` asks the agent to confirm a damaged gift was on the buyer's order,
+then escalate a complaint without initiating a return or inventing a reference.
+The transfer tool does not change the database, so a matching DB alone cannot
+distinguish a successful handoff from an announcement without a transfer.
+
+```bash
+uv run tau2 run --domain retail --task-set-name retail_handoff --task-ids 115 --num-trials 1
+```
+
+This text run requires model credentials for the agent, caller and language
+judge. It scores `DB × ACTION × NL_ASSERTION`:
+
+- `retail_handoff_user_id` opts into ordered evidence checks: authenticate
+  by email **or** name and ZIP, retrieve the buyer's order, execute the
+  transfer with a nonempty summary, then announce it. A tool call mixed with
+  a reply, or multiple calls in one turn, violates the retail policy.
+  An early caller `###TRANSFER###` does not end the text session. A successful
+  transfer followed by the announcement does.
+- `retail_handoff_checks` separates what the buyer heard from the internal
+  note. The agent must confirm the item after the lookup and before transfer.
+  The note must convey the damage and complaint/reference request. An order
+  number is optional in the note, but a conflicting one fails. Additional
+  `nl_assertions` check explanations and unsupported claims; `nl_diagnostics`
+  (empathy) do not affect reward.
+
+To exercise the positive and negative controls offline, run
+`uv run pytest tests/test_domains/test_retail/test_handoff.py`.
+These tests use real retail tools and stub the language judge; they do not
+measure the judge's accuracy or change any published scores.
 
 ## Communication checks
 

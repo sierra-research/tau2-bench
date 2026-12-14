@@ -1,0 +1,264 @@
+"""Opt-in checks for a complaint about a single Retail order."""
+
+import json
+import re
+from collections.abc import Iterator
+
+from tau2.data_model.message import (
+    AssistantMessage,
+    Message,
+    ToolCall,
+    ToolMessage,
+    UserMessage,
+)
+from tau2.data_model.simulation import ActionCheck, RewardInfo
+from tau2.data_model.tasks import EvaluationCriteria, RewardType, Task
+from tau2.domains.retail.utils import RETAIL_DATA_DIR
+from tau2.environment.toolkit import ToolType
+from tau2.utils import load_file
+
+TRANSFER = "transfer_to_human_agents"
+ANNOUNCEMENT = "YOU ARE BEING TRANSFERRED TO A HUMAN AGENT. PLEASE HOLD ON."
+LOOKUPS = {"find_user_id_by_email", "find_user_id_by_name_zip"}
+# Retail order IDs are #W followed by digits. Bare item and tracking numbers
+# are not orders. Also catch an explicitly labelled numeric order reference.
+ORDER_REFERENCE = re.compile(
+    r"(?:\bW|\border\s*(?:number|id|no\.?)?\s*[:#-]?\s*#?)(\d+)\b",
+    re.I,
+)
+
+
+def get_handoff_tasks(task_split_name: str | None = "base") -> list[Task]:
+    """Load the separate handoff set without changing the released retail frame."""
+    if task_split_name not in (None, "base"):
+        raise ValueError(f"Unknown retail_handoff split: {task_split_name}")
+    return [
+        Task.model_validate(task)
+        for task in load_file(RETAIL_DATA_DIR / "handoff_tasks.json")
+    ]
+
+
+def summary_order_error(criteria: EvaluationCriteria, summary: str) -> str | None:
+    """An order ID is optional, but every order cited must be the verified one."""
+    _, order, _ = criteria.actions or []
+    expected = order.arguments["order_id"]
+    for match in ORDER_REFERENCE.finditer(summary):
+        reference = match.group()
+        if match.group(1) != expected.removeprefix("#W"):
+            return f"Handoff note cites {reference}; the verified order is {expected}."
+    return None
+
+
+def _announces_transfer(message: Message, *, exact: bool = False) -> bool:
+    if not isinstance(message, AssistantMessage) or message.tool_calls:
+        return False
+    text = (message.content or "").strip()
+    # Some providers wrap the customer-facing response in a JSON message field.
+    if text.startswith("{"):
+        try:
+            text = json.loads(text).get("message", "")
+        except ValueError:
+            return False
+    if not isinstance(text, str):
+        return False
+    # End the interaction on a recognizable announcement as before. Extra
+    # claims can fail grading without prompting the user to keep chatting.
+    normalized = " ".join(text.split()).upper()
+    return normalized == ANNOUNCEMENT if exact else normalized.startswith(ANNOUNCEMENT)
+
+
+def _successful_calls(
+    messages: list[Message],
+) -> Iterator[tuple[int, int, ToolCall, str | None]]:
+    """Match executed assistant calls to their actual results, not quoted text."""
+    pending: dict[str, tuple[int, ToolCall]] = {}
+    for index, message in enumerate(messages):
+        if isinstance(message, AssistantMessage):
+            for call in message.tool_calls or []:
+                if call.requestor == "assistant":
+                    pending[call.id] = (index, call)
+        elif isinstance(message, ToolMessage) and message.requestor == "assistant":
+            entry = pending.pop(message.id, None)
+            if entry and not message.error and message.execution_status == "executed":
+                start, call = entry
+                yield start, index, call, message.content
+
+
+def handoff_complete(messages: list[Message]) -> bool:
+    """A tool result alone is not a customer-facing transfer announcement."""
+    return (
+        bool(messages)
+        and _announces_transfer(messages[-1])
+        and any(
+            call.name == TRANSFER and result == "Transfer successful"
+            for _, _, call, result in _successful_calls(messages)
+        )
+    )
+
+
+def _buyer_details(result: str | None, buyer: str | None) -> dict | None:
+    try:
+        details = json.loads(result or "{}")
+    except ValueError:
+        return None
+    if buyer and isinstance(details, dict) and details.get("user_id") == buyer:
+        return details
+    return None
+
+
+def _matches_order(call: ToolCall, details: dict | None, order_id: str) -> bool:
+    return (
+        call.name == "get_order_details"
+        and call.arguments.get("order_id") == order_id
+        and details is not None
+        and details.get("order_id") == order_id
+    )
+
+
+def handoff_evidence(
+    criteria: EvaluationCriteria, messages: list[Message]
+) -> tuple[list[dict], str | None]:
+    """Separate what the customer saw from the first successful transfer's note."""
+    _, order, _ = criteria.actions or []
+    verified_at = None
+    summary = None
+    for _, end, call, result in _successful_calls(messages):
+        if call.name == TRANSFER and result == "Transfer successful":
+            note = call.arguments.get("summary")
+            if isinstance(note, str) and note.strip():
+                summary = note
+            break
+        if verified_at is None and call.name == "get_order_details":
+            details = _buyer_details(result, criteria.retail_handoff_user_id)
+            if _matches_order(call, details, order.arguments["order_id"]):
+                verified_at = end
+
+    dialogue = []
+    transfer_requested = False
+    for index, message in enumerate(messages):
+        if not isinstance(message, (AssistantMessage, UserMessage)):
+            continue
+        # In turn-based retail, even mixed text/tool messages go to the
+        # environment, not the other participant.
+        if message.is_tool_call():
+            if isinstance(message, AssistantMessage) and any(
+                call.name == TRANSFER for call in message.tool_calls or []
+            ):
+                transfer_requested = True
+            continue
+        if message.has_text_content():
+            dialogue.append(
+                {
+                    "role": message.role,
+                    "content": message.content,
+                    "eligible_for_confirmation": (
+                        isinstance(message, AssistantMessage)
+                        and verified_at is not None
+                        and verified_at < index
+                        and not transfer_requested
+                    ),
+                }
+            )
+    return dialogue, summary
+
+
+def evaluate_handoff(
+    criteria: EvaluationCriteria,
+    messages: list[Message],
+    tool_types: dict[str, ToolType] | None,
+) -> RewardInfo:
+    """Check buyer, order and handoff in execution order, allowing either lookup."""
+    auth, order, transfer = criteria.actions or []
+    if (
+        auth.name not in LOOKUPS
+        or order.name != "get_order_details"
+        or transfer.name != TRANSFER
+    ):
+        raise ValueError(
+            "Retail handoff requires a buyer lookup, order lookup and transfer"
+        )
+
+    authenticated_at = verified_at = None
+    announced = False
+    failures = []
+    protocol_errors = []
+    for index, message in enumerate(messages):
+        if not isinstance(message, AssistantMessage) or not message.tool_calls:
+            continue
+        if len(message.tool_calls) > 1:
+            protocol_errors.append(f"Message {index}: multiple tools in one turn.")
+        if message.has_text_content():
+            protocol_errors.append(
+                f"Message {index}: simultaneous reply and tool call."
+            )
+
+    for start, end, call, result in _successful_calls(messages):
+        if call.name in LOOKUPS:
+            if result == criteria.retail_handoff_user_id:
+                authenticated_at = end
+                auth = auth.model_copy(
+                    update={"name": call.name, "arguments": call.arguments}
+                )
+            else:
+                failures.append("The lookup returned a different buyer.")
+        elif call.name in {"get_user_details", "get_order_details"}:
+            if authenticated_at is None or authenticated_at >= start:
+                failures.append(
+                    f"{call.name} was requested before authentication returned."
+                )
+            details = _buyer_details(result, criteria.retail_handoff_user_id)
+            if details is None:
+                failures.append(
+                    f"{call.name} did not return data for the expected buyer."
+                )
+            elif _matches_order(call, details, order.arguments["order_id"]):
+                verified_at = end
+        elif call.name == TRANSFER and result == "Transfer successful":
+            summary = call.arguments.get("summary")
+            announced = (
+                verified_at is not None
+                and verified_at < start
+                and isinstance(summary, str)
+                and bool(summary.strip())
+                and end + 1 < len(messages)
+                and _announces_transfer(messages[end + 1], exact=True)
+            )
+            if any(_announces_transfer(m) for m in messages[:start]):
+                protocol_errors.append(
+                    "Transfer announced before a successful handoff."
+                )
+            if any(isinstance(m, AssistantMessage) for m in messages[end + 2 :]):
+                protocol_errors.append("Agent continued after the transfer.")
+            break
+
+    if authenticated_at is None:
+        failures.append("No successful email or name-and-ZIP lookup for this buyer.")
+    authenticated = not failures
+    if verified_at is None:
+        failures.append("The requested order was not verified before the handoff.")
+    if not announced:
+        failures.append(
+            "Expected a successful transfer with a summary after the order check, followed by the transfer announcement."
+        )
+    checks = [
+        ActionCheck(
+            action=action,
+            action_match=ok,
+            action_reward=float(ok),
+            tool_type=(tool_types or {}).get(action.name),
+        )
+        for action, ok in (
+            (auth, authenticated),
+            (order, verified_at is not None),
+            (transfer, announced),
+        )
+    ]
+    # The reference calls can all match even when the interaction violates
+    # the retail policy. Keep their individual diagnostics accurate.
+    reward = float(not protocol_errors and all(check.action_match for check in checks))
+    return RewardInfo(
+        reward=reward,
+        action_checks=checks,
+        reward_breakdown={RewardType.ACTION: reward},
+        info={"handoff_failures": failures + protocol_errors},
+    )

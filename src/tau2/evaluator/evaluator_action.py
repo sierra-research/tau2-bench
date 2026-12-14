@@ -9,6 +9,7 @@ from tau2.data_model.message import (
 )
 from tau2.data_model.simulation import ActionCheck, RewardInfo
 from tau2.data_model.tasks import Action, RewardType, Task
+from tau2.domains.retail_handoff import evaluate_handoff
 from tau2.environment.toolkit import ToolType
 from tau2.evaluator.evaluator_base import EvaluatorBase
 
@@ -85,6 +86,10 @@ class ActionEvaluator(EvaluatorBase[Message]):
                 action_checks=[],
                 info={"note": "No evaluation criteria"},
                 reward_breakdown={RewardType.ACTION: 1.0},
+            )
+        if task.evaluation_criteria.retail_handoff_user_id:
+            return evaluate_handoff(
+                task.evaluation_criteria, full_trajectory, tool_types
             )
         golden_actions = task.evaluation_criteria.actions
         if not golden_actions:
@@ -177,6 +182,9 @@ class FullDuplexActionEvaluator(EvaluatorBase[Tick]):
                 info={"note": "No evaluation criteria"},
                 reward_breakdown={RewardType.ACTION: 1.0},
             )
+        if task.evaluation_criteria.retail_handoff_user_id:
+            messages = [m for tick in full_trajectory for m in tick.get_all_messages()]
+            return evaluate_handoff(task.evaluation_criteria, messages, tool_types)
         golden_actions = task.evaluation_criteria.actions
         if not golden_actions:
             return RewardInfo(
