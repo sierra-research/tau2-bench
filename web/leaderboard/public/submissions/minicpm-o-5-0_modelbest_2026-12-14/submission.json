@@ -1,0 +1,138 @@
+{
+  "model_name": "MiniCPM-o 5.0",
+  "model_organization": "ModelBest",
+  "submitting_organization": "ModelBest",
+  "submission_date": "2026-12-14",
+  "submission_type": "custom",
+  "modality": "voice",
+  "contact_info": {
+    "email": "liuyao@modelbest.cn",
+    "name": "Liu Yao",
+    "github": "tankgit"
+  },
+  "results": {
+    "retail": {
+      "pass_1": 79.82456140350878
+    },
+    "airline": {
+      "pass_1": 86.0
+    },
+    "telecom": {
+      "pass_1": 97.36842105263158
+    }
+  },
+  "is_new": true,
+  "trajectories_available": true,
+  "trajectory_files": {
+    "airline": "en-airline",
+    "telecom": "en-telecom",
+    "retail": "en-retail"
+  },
+  "methodology": {
+    "evaluation_date": "2026-12-14",
+    "tau2_bench_version": "2.0.0",
+    "user_simulator": "v1.1",
+    "notes": "CPM Harness voice agent in front of the O5 realtime model (provider harness; front-end speech agent delegates task work to a backend LLM that holds all tau2 domain tools; tool calls are executed by the tau2 orchestrator through the harness tool bridge). Backend model: gpt-6-astra (medium). Official voice-v1 frame: canonical English tasks, one trial, seed 300, 2400 simulated seconds. Review model claude-opus-5-5 (official default claude-opus-4-5 was unavailable in our environment). User TTS via self-hosted TTS Center (eleven_v3) with public voices matched to the official personae. All 278 tasks collected with zero infrastructure errors.",
+    "verification": {
+      "modified_prompts": false,
+      "omitted_questions": false
+    }
+  },
+  "voice_config": {
+    "provider": "harness",
+    "model": "omni-dpo-1109-step220",
+    "tick_duration_seconds": 0.2,
+    "max_steps_seconds": 2400.0,
+    "user_tts_provider": "tts_center/eleven_v3"
+  },
+  "interaction_metrics": {
+    "version": "1.0",
+    "config": {
+      "tick_duration_sec": 0.2,
+      "no_yield_window_sec": 2.0,
+      "backchannel_yield_window_sec": 1.0,
+      "vocal_tic_yield_window_sec": 1.0,
+      "non_directed_yield_window_sec": 1.0,
+      "vocal_tic_response_window_sec": 2.0,
+      "non_directed_response_window_sec": 2.0
+    },
+    "domains": {
+      "airline": {
+        "response_latency_mean": 1.922737306843262,
+        "yield_latency_mean": 0.9152542372881357,
+        "response_rate": 0.9263803680981595,
+        "yield_rate": 0.33146067415730335,
+        "agent_interruption_rate": 0.294478527607362,
+        "selectivity_backchannel": 0.9541984732824428,
+        "selectivity_vocal_tic": 0.4545454545454546,
+        "selectivity_non_directed": 0.5172413793103448,
+        "counts": {
+          "n_simulations": 50,
+          "response_total": 489,
+          "yield_total": 178,
+          "backchannel_total": 393,
+          "vocal_tic_total": 88,
+          "non_directed_total": 29,
+          "agent_interrupts_count": 144
+        }
+      },
+      "retail": {
+        "response_latency_mean": 1.8040201005025056,
+        "yield_latency_mean": 0.9338709677419355,
+        "response_rate": 0.9107551487414187,
+        "yield_rate": 0.34349030470914127,
+        "agent_interruption_rate": 0.19832189168573608,
+        "selectivity_backchannel": 0.9468302658486708,
+        "selectivity_vocal_tic": 0.4181818181818182,
+        "selectivity_non_directed": 0.49122807017543857,
+        "counts": {
+          "n_simulations": 114,
+          "response_total": 1311,
+          "yield_total": 361,
+          "backchannel_total": 978,
+          "vocal_tic_total": 220,
+          "non_directed_total": 57,
+          "agent_interrupts_count": 260
+        }
+      },
+      "telecom": {
+        "response_latency_mean": 2.3813206424747064,
+        "yield_latency_mean": 0.8615384615384615,
+        "response_rate": 0.7402025539409952,
+        "yield_rate": 0.4531590413943355,
+        "agent_interruption_rate": 0.2047556142668428,
+        "selectivity_backchannel": 0.9373913043478261,
+        "selectivity_vocal_tic": 0.4301369863013699,
+        "selectivity_non_directed": 0.6122448979591837,
+        "counts": {
+          "n_simulations": 114,
+          "response_total": 2271,
+          "yield_total": 459,
+          "backchannel_total": 575,
+          "vocal_tic_total": 365,
+          "non_directed_total": 98,
+          "agent_interrupts_count": 465
+        }
+      }
+    },
+    "overall": {
+      "response_latency_mean": 2.0360260166068245,
+      "yield_latency_mean": 0.9035545555228442,
+      "response_rate": 0.8591126902601912,
+      "yield_rate": 0.37603667342026004,
+      "agent_interruption_rate": 0.23251867785331362,
+      "selectivity_backchannel": 0.9461400144929799,
+      "selectivity_vocal_tic": 0.43428808634288085,
+      "selectivity_non_directed": 0.540238115814989,
+      "counts": {
+        "n_simulations": 278,
+        "response_total": 4071,
+        "yield_total": 998,
+        "backchannel_total": 1946,
+        "vocal_tic_total": 673,
+        "non_directed_total": 184,
+        "agent_interrupts_count": 869
+      }
+    }
+  }
+}
