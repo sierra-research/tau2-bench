@@ -1,0 +1,78 @@
+{
+  "model_name": "SigAI-9B-OPD",
+  "model_organization": "SigAI",
+  "submitting_organization": "SigAI",
+  "submission_date": "2026-12-13",
+  "submission_type": "standard",
+  "modality": "text",
+  "contact_info": {
+    "email": "pganesh@equatellc.com",
+    "name": "Panchanathan Ganesh",
+    "github": "pganesh"
+  },
+  "results": {
+    "retail": {
+      "pass_1": 82.01754385964912,
+      "pass_2": 71.49122807017545,
+      "pass_3": 64.47368421052632,
+      "pass_4": 59.64912280701754,
+      "cost": null,
+      "retrieval_config": null
+    },
+    "airline": {
+      "pass_1": 82.5,
+      "pass_2": 72.99999999999999,
+      "pass_3": 66.5,
+      "pass_4": 62.0,
+      "cost": null,
+      "retrieval_config": null
+    },
+    "telecom": {
+      "pass_1": 99.12280701754386,
+      "pass_2": 98.24561403508771,
+      "pass_3": 97.36842105263158,
+      "pass_4": 96.49122807017544,
+      "cost": null,
+      "retrieval_config": null
+    },
+    "banking_knowledge": null
+  },
+  "is_new": true,
+  "trajectories_available": true,
+  "trajectory_files": {
+    "airline": "sigai-9b-opd_airline_gpt-4.1-2025-04-14_4trials.json",
+    "retail": "sigai-9b-opd_retail_gpt-4.1-2025-04-14_4trials.json",
+    "telecom": "sigai-9b-opd_telecom_gpt-4.1-2025-04-14_4trials.json"
+  },
+  "references": [
+    {
+      "title": "SigAI-9B-OPD Technical Paper (PAPER.md)",
+      "url": "https://github.com/pganesh/SigAI_Tau2_benchmark_submission/blob/main/PAPER.md",
+      "type": "paper"
+    },
+    {
+      "title": "SigAI-9B-OPD Reproducible Code & Datasets",
+      "url": "https://github.com/pganesh/SigAI_Tau2_benchmark_submission",
+      "type": "github"
+    }
+  ],
+  "methodology": {
+    "evaluation_date": "2026-12-13",
+    "tau2_bench_version": "2.0.0",
+    "user_simulator": "gpt-4.1-2025-04-14",
+    "notes": "SigAI-9B-OPD is a 9B continual post-training checkpoint built on Qwen/Qwen3.5-9B via Stage 1A On-Policy Self-SFT + Layer-5 Base Validation, Stage 1B Merged-Ref Dr.GRPO on Airline, and Stage 2 Continual Dr.GRPO on Retail with Frozen-Adapter Airline Reverse-KL Replay (lambda=0.75) on a single GPU. TRAINING-SPLIT DISCLOSURE: Stage 1 trained on 30/50 official Airline train tasks (+121 verified synthetic tasks); Stage 2 trained on 74/114 official Retail train tasks; Telecom received ZERO training tasks (100% zero-shot transfer). On our strictly locked unseen holdout test splits (20 Airline, 40 Retail, 40 Telecom tasks never seen during training or data generation), this exact official gpt-4.1-2025-04-14 evaluation achieves 88.54% 3-domain macro pass^1 (Airline 82.50%, Retail 85.00%, Telecom 98.12%) \u2014 exceeding the full base-split macro average (87.88%) with zero overfitting. Evaluated unmodified via official tau2 run (vLLM serve, --tool-call-parser qwen3_coder, --reasoning-parser qwen3, temperature=0.6, top_p=0.95, presence_penalty=1.5, max_tokens=8192, 4 trials/task, user simulator gpt-4.1-2025-04-14; 0 infra errors on Airline and Telecom, 1 infra error on Retail out of 1,112 total simulations).",
+    "verification": {
+      "modified_prompts": false,
+      "omitted_questions": false,
+      "details": "Unmodified official tau2-bench prompts, tools, tasks (full base splits: 50 Airline, 114 Retail, 114 Telecom x 4 trials = 1,112 simulations), and gpt-4.1-2025-04-14 user simulator. See methodology.notes for full training-split disclosure and strictly unseen holdout test breakdown (88.54% unseen test macro pass^1 vs 87.88% full base macro pass^1)."
+    }
+  },
+  "voice_config": null,
+  "interaction_metrics": null,
+  "model_release": {
+    "release_date": "2026-12-12",
+    "announcement_url": "https://github.com/pganesh/SigAI_Tau2_benchmark_submission/releases/tag/v1.0",
+    "announcement_title": "SigAI-9B-OPD v1.0 Release"
+  },
+  "reasoning_effort": "enabled"
+}
