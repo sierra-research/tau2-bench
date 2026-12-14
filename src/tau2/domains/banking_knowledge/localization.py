@@ -61,10 +61,10 @@ def inventory_banking(data_root: Path) -> LocalizationSource:
             )
         )
 
-    database = json.loads((directory / "db.json").read_text())
+    database = json.loads((directory / "db.json").read_text(encoding="utf-8"))
     document("database", "database", directory / "db.json", database)
     tasks = [
-        json.loads(p.read_text())
+        json.loads(p.read_text(encoding="utf-8"))
         for p in sorted((directory / "tasks").glob("task_*.json"))
     ]
     for task in tasks:
@@ -81,7 +81,10 @@ def inventory_banking(data_root: Path) -> LocalizationSource:
     for path in sorted((directory / "prompts").glob("*")):
         if path.is_file():
             document(
-                f"dependency:policy:{path.name}", "dependency", path, path.read_text()
+                f"dependency:policy:{path.name}",
+                "dependency",
+                path,
+                path.read_text(encoding="utf-8"),
             )
 
     # Identity is linked by explicit user ID; unique full-name lookup is a fallback
