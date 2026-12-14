@@ -538,6 +538,7 @@ class RetailTools(ToolKitBase):  # Tools
             raise ValueError("The number of items to be exchanged should match")
 
         diff_price = 0
+        new_variants = []
         for item_id, new_item_id in zip(item_ids, new_item_ids):
             if item_id == new_item_id:
                 raise ValueError(
@@ -550,6 +551,7 @@ class RetailTools(ToolKitBase):  # Tools
             variant = self._get_variant(product_id, new_item_id)
             if not variant.available:
                 raise ValueError(f"New item {new_item_id} not found or available")
+            new_variants.append(variant)
 
             old_price = item.price
             new_price = variant.price
@@ -575,13 +577,15 @@ class RetailTools(ToolKitBase):  # Tools
             payment_method.balance = round(payment_method.balance, 2)
 
         # Modify the order
-        for item_id, new_item_id in zip(item_ids, new_item_ids):
+        for item_id, new_item_id, new_variant in zip(
+            item_ids, new_item_ids, new_variants
+        ):
             item = next((item for item in order.items if item.item_id == item_id), None)
             if item is None:
                 raise ValueError(f"Item {item_id} not found")
             item.item_id = new_item_id
-            item.price = variant.price
-            item.options = variant.options
+            item.price = new_variant.price
+            item.options = new_variant.options
         order.status = "pending (item modified)"
 
         return order
