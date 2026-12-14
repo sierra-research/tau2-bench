@@ -17,14 +17,16 @@ from tau2.domains.retail.environment import get_environment, get_tasks
 from tau2.domains.retail_handoff import (
     ANNOUNCEMENT,
     get_handoff_tasks,
-    handoff_complete,
 )
 from tau2.evaluator.evaluator import EvaluationType, evaluate_simulation
-from tau2.evaluator.evaluator_action import ActionEvaluator
+from tau2.evaluator.evaluator_action import ActionEvaluator, FullDuplexActionEvaluator
 from tau2.evaluator.evaluator_env import EnvironmentEvaluator
-from tau2.evaluator.evaluator_nl_assertions import NLAssertionsEvaluator
+from tau2.evaluator.evaluator_nl_assertions import (
+    FullDuplexNLAssertionsEvaluator,
+    NLAssertionsEvaluator,
+)
 from tau2.multilingual.runtime import TaskSelection, load_language
-from tau2.orchestrator.orchestrator import Orchestrator, Role
+from tau2.orchestrator.orchestrator import Orchestrator
 
 
 def test_handoff_is_opt_in():
@@ -46,6 +48,21 @@ def test_handoff_is_opt_in():
             RewardType.NL_ASSERTION,
         }
         assert task.evaluation_criteria.nl_assertions
+
+
+@pytest.mark.parametrize(
+    "evaluator", [FullDuplexActionEvaluator, FullDuplexNLAssertionsEvaluator]
+)
+def test_handoff_does_not_silently_fall_back_to_voice_scoring(evaluator):
+    (task,) = get_handoff_tasks()
+    with pytest.raises(ValueError, match="turn-based"):
+        evaluator.calculate_reward(task, [])
+    released = next(t for t in get_tasks(None) if t.id == "50")
+    assert "retail_handoff" not in released.evaluation_criteria.model_dump()
+    # Task 50 still follows standard scoring: no matching calls, no NL criteria.
+    assert evaluator.calculate_reward(released, []).reward == (
+        0 if evaluator is FullDuplexActionEvaluator else 1
+    )
 
 
 def test_gift_complaint_requires_handoff_without_return():
@@ -72,6 +89,8 @@ def test_gift_complaint_requires_handoff_without_return():
         EnvironmentEvaluator.calculate_reward(get_environment, task, fake).reward == 1
     )
     assert ActionEvaluator.calculate_reward(task, fake).reward == 0
+    assert EnvironmentEvaluator.calculate_reward(get_environment, task, []).reward == 1
+    assert ActionEvaluator.calculate_reward(task, []).reward == 0
 
     call("transfer_to_human_agents", summary="Cracked watch #W8580621; complaint only.")
     assert ActionEvaluator.calculate_reward(task, messages).reward == 0
@@ -212,88 +231,32 @@ def test_retail_policy_rejects_bad_transfer_sequence(complaint):
         assert ActionEvaluator.calculate_reward(task, invalid).reward == 0
 
 
-@pytest.mark.parametrize("wrapped", [False, True])
-def test_handoff_stops_only_after_success_and_announcement(complaint, wrapped):
+def test_transfer_requires_matched_success_even_with_wrapped_announcement(complaint):
     task, messages = complaint
-    if wrapped:
-        messages[-1].content = json.dumps({"message": ANNOUNCEMENT})
-    runner = Orchestrator("retail", Mock(), Mock(), get_environment(), task)
-    runner.trajectory = messages[:-1]
-    runner._check_termination()
-    assert not runner.done
-    runner.trajectory = messages
+    messages[-1].content = json.dumps({"message": ANNOUNCEMENT})
+    assert ActionEvaluator.calculate_reward(task, messages).reward == 1
     messages[-2].error = True
-    runner._check_termination()
-    assert not runner.done
     assert ActionEvaluator.calculate_reward(task, messages).reward == 0
     messages[-2].error = False
     messages[-2].id = "unrelated_result"
-    assert not handoff_complete(messages)
-    messages[-2].id = messages[-3].tool_calls[0].id
-    runner.task = next(t for t in get_tasks(None) if t.id == "50")
-    runner._check_termination()
-    assert not runner.done
-    runner.task = task
-    runner._check_termination()
-    assert runner.done and runner.termination_reason == TerminationReason.AGENT_STOP
+    assert ActionEvaluator.calculate_reward(task, messages).reward == 0
 
 
-@pytest.mark.parametrize(
-    "text, expected",
-    [
-        (
-            "Yeah, please transfer me. Thanks. \n\n###TRANSFER###",
-            "Yeah, please transfer me. Thanks.",
-        ),
-        ("###TRANSFER###", "Please continue."),
-    ],
-)
-def test_early_transfer_token_allows_actual_handoff(complaint, text, expected):
+def test_early_user_stop_is_preserved_and_cannot_earn_a_handoff(complaint, monkeypatch):
     task, messages = complaint
-    agent, user = Mock(), Mock()
-    agent.is_stop.return_value = False
-    agent.additional_stop_tool_names = frozenset()
-    agent.generate_next_message.side_effect = [
-        (messages[-3], None),
-        (messages[-1], None),
-    ]
-    user.generate_next_message.return_value = (UserMessage.text(text), None)
-    runner = Orchestrator("retail", agent, user, get_environment(), task)
-    runner.initialize()
-    runner.trajectory = messages[:-3]
-    runner.message = runner.trajectory[-1]
-    runner.step()
-    runner._check_termination()
-    assert not runner.done and runner.to_role == Role.AGENT
-    assert runner.message.content == expected
-    for _ in range(3):  # agent calls tool, environment responds, agent announces
-        runner.step()
-        runner._check_termination()
-    assert runner.done and runner.termination_reason == TerminationReason.AGENT_STOP
-    assert handoff_complete(runner.trajectory)
-    user.generate_next_message.assert_called_once()
-
-
-@pytest.mark.parametrize(
-    "task_id, text",
-    [
-        ("50", "###TRANSFER###"),
-        ("115", "###STOP###"),
-        ("115", "###TRANSFER### ###OUT-OF-SCOPE###"),
-    ],
-)
-def test_other_stop_conditions_are_preserved(task_id, text):
-    task = next(
-        t
-        for t in (get_handoff_tasks() if task_id == "115" else get_tasks(None))
-        if t.id == task_id
-    )
+    text = "Yes, transfer me. ###TRANSFER###"
     user = Mock()
     user.generate_next_message.return_value = (UserMessage.text(text), None)
     runner = Orchestrator("retail", Mock(), user, get_environment(), task)
     runner.initialize()
+    runner.trajectory = messages[:-3]
+    runner.message = runner.trajectory[-1]
     runner.step()
     assert runner.done and runner.termination_reason == TerminationReason.USER_STOP
+    assert runner.trajectory[-1].content == text
+    monkeypatch.setattr(NLAssertionsEvaluator, "_judge", _permissive_judge)
+    result = _evaluate_complaint(task, runner.trajectory, runner.termination_reason)
+    assert result.reward_breakdown[RewardType.ACTION] == result.reward == 0
 
 
 @pytest.mark.parametrize("bad_summary", [False, True])
@@ -308,8 +271,8 @@ def test_scoring_uses_actual_summary_but_empathy_is_diagnostic(
         else "Cracked smartwatch; complaint and reference only."
     )
     messages[-3].tool_calls[0].arguments = {"summary": summary}
-    empathy = criteria.nl_diagnostics["empathy"]
-    checks = criteria.retail_handoff_checks
+    empathy = criteria.retail_handoff.diagnostics["empathy"]
+    checks = criteria.retail_handoff
     prompts = []
 
     def judge(*, messages, **kwargs):
@@ -413,7 +376,7 @@ def test_conflicting_judge_verdicts_cannot_pass_by_reordering(complaint, monkeyp
 def test_internal_confirmation_cannot_earn_credit(complaint, monkeypatch):
     task, messages = complaint
     criteria = task.evaluation_criteria
-    confirmation = criteria.retail_handoff_checks.confirmation
+    confirmation = criteria.retail_handoff.confirmation
     # Even an overly permissive judge cannot supply a missing confirmation.
     prompts = []
 

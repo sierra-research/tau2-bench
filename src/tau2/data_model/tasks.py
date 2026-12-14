@@ -366,10 +366,12 @@ class TaskIssue(BaseModel):
 
 
 class RetailHandoffChecks(BaseModel):
-    """Language checks that require different evidence from ordinary dialogue."""
+    """Opt-in buyer and evidence requirements for a turn-based retail handoff."""
 
+    user_id: str = Field(min_length=1)
     confirmation: str = Field(min_length=1)
     summary: str = Field(min_length=1)
+    diagnostics: dict[str, str] = Field(default_factory=dict)
 
 
 class EvaluationCriteria(BaseModel):
@@ -433,23 +435,8 @@ class EvaluationCriteria(BaseModel):
         ),
     ]
 
-    retail_handoff_user_id: str | None = Field(
-        default=None,
-        min_length=1,
-        exclude_if=lambda value: value is None,
-        description=(
-            "Opt into ordered Retail buyer lookup, order verification and confirmed "
-            "handoff. End text sessions after the successful transfer announcement."
-        ),
-    )
-    retail_handoff_checks: RetailHandoffChecks | None = Field(
-        default=None,
-        exclude_if=lambda value: value is None,
-    )
-    nl_diagnostics: dict[str, str] = Field(
-        default_factory=dict,
-        exclude_if=lambda value: not value,
-        description="Named language checks reported separately, never multiplied into reward.",
+    retail_handoff: RetailHandoffChecks | None = Field(
+        default=None, exclude_if=lambda value: value is None
     )
 
     reward_basis: Annotated[
@@ -466,7 +453,7 @@ class EvaluationCriteria(BaseModel):
 
     @property
     def required_nl_assertions(self) -> list[str]:
-        checks = self.retail_handoff_checks
+        checks = self.retail_handoff
         if checks:
             return [checks.confirmation, *(self.nl_assertions or []), checks.summary]
         return self.nl_assertions or []
@@ -491,7 +478,7 @@ class EvaluationCriteria(BaseModel):
             lines.extend(
                 [textwrap.indent(info, "\t") for info in self.communicate_info]
             )
-        if self.required_nl_assertions:
+        if self.nl_assertions is not None or self.retail_handoff:
             lines.append("NL Assertions:")
             lines.extend(
                 [

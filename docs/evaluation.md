@@ -72,21 +72,22 @@ distinguish a successful handoff from an announcement without a transfer.
 uv run tau2 run --domain retail --task-set-name retail_handoff --task-ids 115 --num-trials 1
 ```
 
-This text run requires model credentials for the agent, caller and language
-judge. It scores `DB × ACTION × NL_ASSERTION`:
+This turn-based text example requires model credentials for the agent, caller
+and language judge. It scores `DB × ACTION × NL_ASSERTION`. Full-duplex
+evaluation is not supported for this task.
 
-- `retail_handoff_user_id` opts into ordered evidence checks: authenticate
+- `evaluation_criteria.retail_handoff` opts into ordered checks: authenticate
   by email **or** name and ZIP, retrieve the buyer's order, execute the
   transfer with a nonempty summary, then announce it. A tool call mixed with
   a reply, or multiple calls in one turn, violates the retail policy.
-  An early caller `###TRANSFER###` does not end the text session. A successful
-  transfer followed by the announcement does.
-- `retail_handoff_checks` separates what the buyer heard from the internal
-  note. The agent must confirm the item after the lookup and before transfer.
+  Normal simulator stop rules apply. A customer saying `###TRANSFER###`
+  ends the session but does not prove that the agent transferred them.
+- The judge evaluates what the buyer heard separately from the internal note.
+  The agent must confirm the item after the lookup and before transfer.
   The note must convey the damage and complaint/reference request. An order
   number is optional in the note, but a conflicting one fails. Additional
-  `nl_assertions` check explanations and unsupported claims; `nl_diagnostics`
-  (empathy) do not affect reward.
+  `nl_assertions` check explanations and unsupported claims. The empathy
+  diagnostic is reported separately and does not affect reward.
 
 To exercise the positive and negative controls offline, run
 `uv run pytest tests/test_domains/test_retail/test_handoff.py`.

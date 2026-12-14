@@ -87,7 +87,7 @@ class ActionEvaluator(EvaluatorBase[Message]):
                 info={"note": "No evaluation criteria"},
                 reward_breakdown={RewardType.ACTION: 1.0},
             )
-        if task.evaluation_criteria.retail_handoff_user_id:
+        if task.evaluation_criteria.retail_handoff:
             return evaluate_handoff(
                 task.evaluation_criteria, full_trajectory, tool_types
             )
@@ -182,9 +182,8 @@ class FullDuplexActionEvaluator(EvaluatorBase[Tick]):
                 info={"note": "No evaluation criteria"},
                 reward_breakdown={RewardType.ACTION: 1.0},
             )
-        if task.evaluation_criteria.retail_handoff_user_id:
-            messages = [m for tick in full_trajectory for m in tick.get_all_messages()]
-            return evaluate_handoff(task.evaluation_criteria, messages, tool_types)
+        if task.evaluation_criteria.retail_handoff:
+            raise ValueError("Retail handoff checks require turn-based messages.")
         golden_actions = task.evaluation_criteria.actions
         if not golden_actions:
             return RewardInfo(
