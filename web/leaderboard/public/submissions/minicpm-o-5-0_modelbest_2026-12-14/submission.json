@@ -3,7 +3,7 @@
   "model_organization": "ModelBest",
   "submitting_organization": "ModelBest",
   "submission_date": "2026-12-14",
-  "submission_type": "custom",
+  "submission_type": "standard",
   "modality": "voice",
   "contact_info": {
     "email": "liuyao@modelbest.cn",
@@ -32,7 +32,7 @@
     "evaluation_date": "2026-12-14",
     "tau2_bench_version": "2.0.0",
     "user_simulator": "v1.1",
-    "notes": "CPM Harness voice agent in front of the O5 realtime model (provider harness; front-end speech agent delegates task work to a backend LLM that holds all tau2 domain tools; tool calls are executed by the tau2 orchestrator through the harness tool bridge). Backend model: gpt-6-astra (medium). Official voice-v1 frame: canonical English tasks, one trial, seed 300, 2400 simulated seconds. Review model claude-opus-5-5 (official default claude-opus-4-5 was unavailable in our environment). User TTS via self-hosted TTS Center (eleven_v3) with public voices matched to the official personae. All 278 tasks collected with zero infrastructure errors.",
+    "notes": "CPM Harness voice agent in front of the O5 realtime model (provider harness; front-end speech agent delegates task work to a backend LLM that holds all tau2 domain tools; tool calls are executed by the tau2 orchestrator through the harness tool bridge). Backend model: gpt-6-astra (medium). Official voice-v1 frame: canonical English tasks, one trial, seed 300, 2400 simulated seconds. Review model claude-opus-5-5 (official default claude-opus-4-5 was unavailable in our environment). User TTS via self-hosted TTS Center (eleven_v3) with public voices matched to the official personae. All 278 tasks collected with zero infrastructure errors. Hallucination-review model: claude-opus-5-5 instead of the dated claude-opus-4-5 default, which is effectively unavailable in our environment. The review only gates user-simulator hallucination retries (it ran on all 278 trajectories and triggered retries on 11); it does not score or alter task execution, and a stronger reviewer only removes hallucination-induced noise, yielding a more faithful measurement. Everything else follows the default voice-v1 setup.",
     "verification": {
       "modified_prompts": false,
       "omitted_questions": false
