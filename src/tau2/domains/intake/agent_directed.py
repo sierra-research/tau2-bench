@@ -157,8 +157,9 @@ class AgentDirectedIntakeTools(ScaffoldedIntakeTools):
         Preserve decimal points within numbers and the person's unit wording.
 
         Phones are stored as digit sequences, codes uppercase without
-        separators, and names case/diacritic-folded. Capture the full value
-        accurately before applying the field's required format.
+        separators, and names case-folded. Write accents, apostrophes and
+        hyphens in a name exactly as the person gives them. Capture the full
+        value accurately before applying the field's required format.
 
         Args:
             record_id: The record the callback order names.
