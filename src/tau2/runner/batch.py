@@ -1336,7 +1336,14 @@ def run_domains(
     monitor = StatusMonitor(total_count, initial_completed=done_count)
     monitor.start()
 
-    slots = max(config.max_concurrency for config in configs)
+    # A saved cell that this command did not name may already be complete.
+    # Its stored scheduling and logging values belong to that cell, not to
+    # the cells that still have work, so they must not set the shared
+    # worker-slots ceiling or the process log level.
+    active_configs = [prep.config for prep in preps if prep.units] or configs
+    logger.remove()
+    logger.add(lambda msg: print(msg), level=active_configs[0].log_level)
+    slots = max(config.max_concurrency for config in active_configs)
     try:
         drive_batches(
             preps,

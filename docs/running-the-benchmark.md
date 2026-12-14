@@ -282,7 +282,9 @@ and logging flags (`--max-concurrency`, `--provider-limit`, `--workers`,
 on resume for the cells named in that command. A cell already saved, and not
 named again, keeps the scheduling values stored on it. The first run's
 recorded conditions stay the fingerprint that later scores use. The named
-cells execute with the flag values from this command.
+cells execute with the flag values from this command. The shared worker
+slots and process log level follow the cells that still have work, so a
+finished cell left unnamed does not override them.
 Start a new `--save-to` root when you change the agent, models or evaluation
 settings, the trial count, or the release data. That refusal names the
 settings that differ. Results saved by 1.x cannot be resumed.
