@@ -511,6 +511,16 @@ def get_embeddings_cache() -> EmbeddingsCache:
     return _global_cache
 
 
+def document_embedder_params(
+    embedder_type: str, embedder_params: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Return the same document settings for embedding and cache keys."""
+    params = dict(embedder_params or {})
+    if embedder_type == "openrouter":
+        params.setdefault("query_instruction", "")
+    return params
+
+
 def warm_kb_cache(
     embedder_configs: Optional[List[Tuple[str, Dict[str, Any]]]] = None,
 ) -> List[Dict[str, Any]]:
@@ -547,6 +557,7 @@ def warm_kb_cache(
 
     if embedder_configs:
         for embedder_type, embedder_params in embedder_configs:
+            embedder_params = document_embedder_params(embedder_type, embedder_params)
             cached = cache.get(docs, embedder_type, embedder_params)
             if cached is not None:
                 print(
