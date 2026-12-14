@@ -189,6 +189,7 @@ def get_info(
 
     if config.elicitation is not None and config.language not in {None, "en"}:
         from tau2.domains.intake.localized import (
+            KOREAN_SCORING_VERSION,
             LOCALIZED_STIMULUS_VERSION,
             NATIVE_SCORING_VERSION,
         )
@@ -197,7 +198,11 @@ def get_info(
             NATIVE_SPELL_EVENT_DETECTION_VERSION,
         )
 
-        scoring_version = NATIVE_SCORING_VERSION
+        scoring_version = (
+            KOREAN_SCORING_VERSION
+            if config.language == "ko"
+            else NATIVE_SCORING_VERSION
+        )
         prompt_version = LOCALIZED_ELICITATION_PROMPT_VERSION
         catalog_version = LOCALIZED_STIMULUS_VERSION
         if spell_detection_version is not None:

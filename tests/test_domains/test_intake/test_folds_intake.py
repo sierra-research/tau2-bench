@@ -89,6 +89,17 @@ def test_korean_mobile_trunk_zero_matches_international_format_only():
     assert fold_phone("010-3998-0651") != fold_phone("+82 10 3998 0651")
 
 
+@pytest.mark.parametrize("subscriber", ["7946-0103", "555-0117"])
+def test_korean_seoul_landlines_match_international_format(subscriber):
+    korean = partial(fold_value, FoldKind.KOREAN_PHONE)
+    domestic = f"02-{subscriber}"
+    international = f"+82 2 {subscriber}"
+    assert korean(domestic) == korean(international)
+    assert korean(domestic) == korean(f"0082 2 {subscriber} x2")
+    assert korean(domestic) != korean(international[:-1] + "8")
+    assert fold_phone(domestic) != fold_phone(international)
+
+
 def test_chinese_landline_trunk_zero_matches_international_format_only():
     chinese = partial(fold_value, FoldKind.CHINESE_PHONE)
     assert chinese("010 6839 0235") == chinese("+86 10 6839 0235")
