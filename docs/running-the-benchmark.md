@@ -279,8 +279,10 @@ You can extend a saved benchmark run by raising `--num-tasks`, adding task IDs,
 or adding cells; the recorded selection becomes the union. Scheduling, retry,
 and logging flags (`--max-concurrency`, `--provider-limit`, `--workers`,
 `--log-level`, `--verbose-logs`, `--max-retries`, `--retry-delay`) can change
-on resume. The first run's recorded conditions stay the fingerprint that later
-scores use, and the new flag values are what the resumed process executes.
+on resume for the cells named in that command. A cell already saved, and not
+named again, keeps the scheduling values stored on it. The first run's
+recorded conditions stay the fingerprint that later scores use. The named
+cells execute with the flag values from this command.
 Start a new `--save-to` root when you change the agent, models or evaluation
 settings, the trial count, or the release data. That refusal names the
 settings that differ. Results saved by 1.x cannot be resumed.

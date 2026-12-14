@@ -1,6 +1,5 @@
 """Resolve published benchmark matrices into ordinary runner configurations."""
 
-import copy
 import hashlib
 import json
 from pathlib import Path
@@ -20,7 +19,6 @@ from tau2.config import (
     ELICITATION_DOMAINS,
 )
 from tau2.data_model.benchmark import (
-    OPERATIONAL_CONDITION_FIELDS,
     BenchmarkFrame,
     BenchmarkManifest,
     BenchmarkModel,
@@ -471,20 +469,6 @@ def verify_frame(frame: BenchmarkFrame, name: str = "voice") -> None:
         verify_subset(load_subset(reference.name))
 
 
-def _operational_values(config) -> dict:
-    return {field: getattr(config, field) for field in OPERATIONAL_CONDITION_FIELDS}
-
-
-def _with_operational_values(config, values: dict):
-    """Return config using these scheduling, retry, and logging values."""
-    if _operational_values(config) == values:
-        return config
-    updated = config.model_copy(deep=True)
-    for field, value in values.items():
-        setattr(updated, field, copy.deepcopy(value))
-    return updated
-
-
 def extend_plan(previous: BenchmarkPlan, requested: BenchmarkPlan) -> BenchmarkPlan:
     """Resume the union of requested tasks while retaining all completed calls."""
     if previous.frame != requested.frame:
@@ -534,13 +518,6 @@ def extend_plan(previous: BenchmarkPlan, requested: BenchmarkPlan) -> BenchmarkP
             }
         )
         by_cell[key] = config
-    # Cells already on disk are part of this process. One command has one set
-    # of scheduling, retry, and logging flags, including those cells.
-    requested_ops = [_operational_values(config) for config in requested.configs]
-    if requested_ops and all(item == requested_ops[0] for item in requested_ops):
-        shared_ops = requested_ops[0]
-        for key, config in by_cell.items():
-            by_cell[key] = _with_operational_values(config, shared_ops)
     configs = [
         by_cell[(cell.language, cell.domain)]
         for cell in requested.frame.cells
