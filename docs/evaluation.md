@@ -21,7 +21,7 @@ required of the agent, this page is for you.
 - The agent is required to match `actions` *only* when `RewardType.ACTION`
   is in `reward_basis` (used in a small subset of `banking_knowledge`
   tasks; not used in the released airline / retail / telecom sets). When that
-  flag is set, the listed actions are treated as the assumed-unique
+  flag is set, the default evaluator treats the listed actions as the assumed-unique
   correct trajectory — which is a strong assumption and is why most
   τ-bench tasks deliberately do not use it.
 - This was a deliberate design choice (see [issue #224][issue-224] and
@@ -39,7 +39,7 @@ fields:
 
 | Field | What it is | When it gates the reward |
 |-------|-----------|--------------------------|
-| `actions` | A list of `Action`s recording **one** reference trajectory of tool calls that solves the task. Always replayed on a fresh "gold" environment to derive the target DB end state. Other trajectories may produce an equivalent end state and also pass. | Only when `RewardType.ACTION` is in `reward_basis` (then each entry must also appear among the agent's tool calls — i.e., this list is treated as the only acceptable trajectory). |
+| `actions` | A list of `Action`s recording **one** reference trajectory of tool calls that solves the task. Always replayed on a fresh "gold" environment to derive the target DB end state. Other trajectories may produce an equivalent end state and also pass. | Only when `RewardType.ACTION` is in `reward_basis`. By default each entry must appear among the agent's tool calls. See the opt-in handoff exception below. |
 | `env_assertions` | A list of assertions to run against the predicted environment after the simulation. | Only when `RewardType.ENV_ASSERTION` is in `reward_basis`. |
 | `communicate_info` | Required information, checked by substring matching or the configured semantic judge. | Only when `RewardType.COMMUNICATE` is in `reward_basis`. |
 | `nl_assertions` | Natural-language assertions judged by an LLM. | Only when `RewardType.NL_ASSERTION` is in `reward_basis`. (Experimental / WIP.) |
@@ -53,7 +53,7 @@ The reward components are evaluated by:
 | `ENV_ASSERTION` | `EnvironmentEvaluator` | Do all `env_assertions` pass on the predicted environment? |
 | `COMMUNICATE` | `CommunicateEvaluator` | Was every required item communicated? Uses the semantic LLM judge by default; substring matching only with `--communicate-scorer substring`. |
 | `NL_ASSERTION` | `NLAssertionsEvaluator` | Does an LLM judge return true for every entry in `nl_assertions`? (WIP) |
-| `ACTION` | `ActionEvaluator` | For every entry in `actions`, did the agent produce a matching tool call (per `Action.compare_with_tool_call`)? Use this only when you are confident `actions` enumerates the only acceptable trajectory. |
+| `ACTION` | `ActionEvaluator` | By default, did the agent produce a matching tool call for every entry in `actions` (per `Action.compare_with_tool_call`)? Use this default only when all listed actions are necessary. |
 
 The final reward is the product. So if `reward_basis = [DB, COMMUNICATE]`,
 the reward is `db_reward * communicate_reward`. `actions` is consumed
@@ -82,6 +82,12 @@ evaluation is not supported for this task.
   a reply, or multiple calls in one turn, violates the retail policy.
   Normal simulator stop rules apply. A customer saying `###TRANSFER###`
   ends the session but does not prove that the agent transferred them.
+- The prescribed announcement must immediately follow the successful tool
+  result. If the buyer responds, an acknowledgement or reassurance does not
+  undo the handoff. The judge still checks the entire conversation for false
+  claims, and a late reply cannot replace pre-transfer item confirmation.
+  This single-request task allows no further tool calls or unsolicited agent
+  turns after the announcement.
 - The judge evaluates what the buyer heard separately from the internal note.
   The agent must confirm the item after the lookup and before transfer.
   The note must convey the damage and complaint/reference request. An order

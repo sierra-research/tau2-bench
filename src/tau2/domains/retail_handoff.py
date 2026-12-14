@@ -72,8 +72,8 @@ def _announces_transfer(message: Message, *, exact: bool = False) -> bool:
             return False
     if not isinstance(text, str):
         return False
-    # End the interaction on a recognizable announcement as before. Extra
-    # claims can fail grading without prompting the user to keep chatting.
+    # Detect premature announcements even with trailing text. The required
+    # announcement after a successful transfer must match the policy exactly.
     normalized = " ".join(text.split()).upper()
     return normalized == ANNOUNCEMENT if exact else normalized.startswith(ANNOUNCEMENT)
 
@@ -302,8 +302,17 @@ def evaluate_handoff(
                 protocol_errors.append(
                     "Transfer announced before a successful handoff."
                 )
-            if any(isinstance(m, AssistantMessage) for m in messages[end + 2 :]):
-                protocol_errors.append("Agent continued after the transfer.")
+            # The caller can speak again before emitting the stop token. Grade
+            # replies in the full dialogue, not by requiring immediate silence.
+            # This single-complaint task authorizes no further tool operations.
+            for index in range(end + 2, len(messages)):
+                follow_up = messages[index]
+                if not isinstance(follow_up, AssistantMessage):
+                    continue
+                if follow_up.tool_calls:
+                    protocol_errors.append("Additional tool call after handoff.")
+                elif not isinstance(messages[index - 1], UserMessage):
+                    protocol_errors.append("Unprompted agent turn after handoff.")
             break
 
     if authenticated_at is None:

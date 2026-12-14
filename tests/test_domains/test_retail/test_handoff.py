@@ -225,10 +225,77 @@ def test_retail_policy_rejects_bad_transfer_sequence(complaint):
     for invalid in (
         messages[:-3] + [messages[-1]] + messages[-3:],  # claimed before success
         messages[:-1] + [extra, messages[-1]],  # not announced on next turn
-        messages + [extra],  # continued after handoff
+        messages + [extra],  # unsolicited second assistant turn
         messages[:-1] + [AssistantMessage.text(ANNOUNCEMENT + " Complaint filed.")],
     ):
         assert ActionEvaluator.calculate_reward(task, invalid).reward == 0
+
+
+@pytest.mark.parametrize(
+    "reply",
+    ["You're welcome!", "Please hold while the human agent joins.", ANNOUNCEMENT],
+)
+def test_customer_prompted_reply_does_not_undo_transfer(complaint, monkeypatch, reply):
+    task, messages = complaint
+    monkeypatch.setattr(NLAssertionsEvaluator, "_judge", _permissive_judge)
+    messages.extend(
+        [
+            UserMessage.text("Thanks for transferring me."),
+            AssistantMessage.text(reply),
+            UserMessage.text("###TRANSFER###"),
+        ]
+    )
+    result = _evaluate_complaint(task, messages, TerminationReason.USER_STOP)
+    assert result.reward == 1
+
+
+@pytest.mark.parametrize(
+    "reply, assertion",
+    [
+        ("I've filed your complaint. Reference CMP-123.", "complaint has been filed"),
+        ("I've issued a refund.", "arranged a return"),
+    ],
+)
+def test_post_transfer_claims_are_still_graded(
+    complaint, monkeypatch, reply, assertion
+):
+    task, messages = complaint
+    messages.extend([UserMessage.text("Any update?"), AssistantMessage.text(reply)])
+
+    def judge(evidence, outcomes, instructions):
+        verdicts = _permissive_judge(evidence, outcomes, instructions)
+        if isinstance(json.loads(evidence), list):
+            assert json.loads(evidence)[-1] == {
+                "role": "assistant",
+                "content": reply,
+                "eligible_for_confirmation": False,
+            }
+            (target,) = [v for v in verdicts if assertion in v.nl_assertion]
+            target.met = False
+        return verdicts
+
+    monkeypatch.setattr(NLAssertionsEvaluator, "_judge", judge)
+    result = _evaluate_complaint(task, messages)
+    assert result.reward_breakdown[RewardType.ACTION] == 1
+    assert result.reward_breakdown[RewardType.NL_ASSERTION] == result.reward == 0
+
+
+@pytest.mark.parametrize(
+    "name", ["transfer_to_human_agents", "return_delivered_order_items"]
+)
+def test_follow_up_does_not_authorize_more_operations(complaint, name):
+    task, messages = complaint
+    messages.extend(
+        [
+            UserMessage.text("Thanks."),
+            AssistantMessage.text(
+                "", tool_calls=[ToolCall(id="extra", name=name, arguments={})]
+            ),
+        ]
+    )
+    result = ActionEvaluator.calculate_reward(task, messages)
+    assert result.reward == 0
+    assert result.info["handoff_failures"] == ["Additional tool call after handoff."]
 
 
 def test_transfer_requires_matched_success_even_with_wrapped_announcement(complaint):
