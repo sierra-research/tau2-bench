@@ -171,6 +171,20 @@ def test_book_reservation(environment: Environment, reservation_call: ToolCall):
     assert response.error
 
 
+def test_book_reservation_rejects_repeated_payment_method(
+    environment: Environment, reservation_call: ToolCall
+):
+    # Each entry fits the $100 certificate on its own, together they cover the $122 fare.
+    reservation_call.arguments["payment_methods"] = [
+        Payment(payment_id="certificate_4856383", amount=61),
+        Payment(payment_id="certificate_4856383", amount=61),
+    ]
+    db_hash = environment.get_db_hash()
+    response = environment.get_response(reservation_call)
+    assert response.error
+    assert environment.get_db_hash() == db_hash
+
+
 @pytest.fixture
 def cancel_reservation_call():
     return ToolCall(
