@@ -59,6 +59,8 @@ def _telecom_overdue_bill(
 
 POLICY_ALLOWED_ACTIONS: dict[str, Callable[[list[EnvFunctionCall]], list[Action]]] = {
     "telecom": _telecom_overdue_bill,
+    # same tasks and main policy, with the workflow tech-support manual
+    "telecom-workflow": _telecom_overdue_bill,
 }
 
 

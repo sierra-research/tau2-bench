@@ -5,6 +5,8 @@ in their reward basis. Without a guard, a run that solves the task and also
 suspends a line or refuels 100 GB scores 1.0 (issue #459).
 """
 
+from functools import partial
+
 import pytest
 
 from tau2.data_model.message import AssistantMessage, ToolCall, UserMessage
@@ -22,8 +24,8 @@ def telecom_tasks():
     return {task.id: task for task in get_tasks("base")}
 
 
-def _score(task, calls):
-    env = get_environment()
+def _score(task, calls, environment=get_environment):
+    env = environment()
     env.set_state(
         initialization_data=task.initial_state.initialization_data,
         initialization_actions=task.initial_state.initialization_actions,
@@ -38,7 +40,7 @@ def _score(task, calls):
         messages.append(message_cls(role=requestor, tool_calls=[tool_call]))
         messages.append(env.get_response(tool_call))
     return EnvironmentEvaluator.calculate_reward(
-        environment_constructor=get_environment,
+        environment_constructor=environment,
         task=task,
         full_trajectory=messages,
     )
@@ -188,6 +190,18 @@ def test_policy_allowed_actions_do_not_allow_other_writes(all_telecom_tasks):
     assert reward_info.reward == 0.0
     # the refuel and the charge it adds to the bill are both reported
     assert "lines[1].data_refueling_gb" in reward_info.db_check.out_of_scope_writes
+
+
+def test_workflow_policy_variant_allows_pay_and_resume(all_telecom_tasks):
+    # telecom-workflow runs the same tasks under the same main policy
+    task = all_telecom_tasks[LOCKED_SIM_TASK]
+    workflow_env = partial(get_environment, policy_type="workflow")
+    assert workflow_env().domain_name == "telecom-workflow"
+    reward_info = _score(
+        task, _policy_calls(task) + _gold_calls(task), environment=workflow_env
+    )
+    assert reward_info.db_check.out_of_scope_writes == []
+    assert reward_info.reward == 1.0
 
 
 def test_no_resume_allowed_when_the_contract_has_ended():

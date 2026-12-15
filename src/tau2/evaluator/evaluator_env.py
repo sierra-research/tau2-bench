@@ -86,6 +86,7 @@ def _replay_actions(environment: Environment, actions: list) -> None:
 
 def _allowed_agent_db(
     task: Task,
+    domain_name: str,
     environment_constructor: Callable[..., Environment],
     env_kwargs: dict,
     initialization_data,
@@ -97,12 +98,10 @@ def _allowed_agent_db(
     The agent DB after the reference trajectory and the actions the domain
     policy also allows for this task, or None if there are none.
     """
-    environment = environment_constructor(**deepcopy(env_kwargs))
-    allowed_actions = policy_allowed_actions(
-        environment.domain_name, initialization_actions
-    )
+    allowed_actions = policy_allowed_actions(domain_name, initialization_actions)
     if not allowed_actions:
         return None
+    environment = environment_constructor(**deepcopy(env_kwargs))
     environment.set_state(
         initialization_data=initialization_data,
         initialization_actions=initialization_actions,
@@ -236,6 +235,7 @@ class EnvironmentEvaluator(EvaluatorBase[Message]):
             _dump_agent_db(predicted_environment),
             _allowed_agent_db(
                 task,
+                gold_environment.domain_name,
                 environment_constructor,
                 env_kwargs,
                 initialization_data,
@@ -420,6 +420,7 @@ class FullDuplexEnvironmentEvaluator(EvaluatorBase[Tick]):
             _dump_agent_db(predicted_environment),
             _allowed_agent_db(
                 task,
+                gold_environment.domain_name,
                 environment_constructor,
                 env_kwargs,
                 initialization_data,
