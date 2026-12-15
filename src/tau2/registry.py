@@ -43,6 +43,7 @@ from tau2.domains.retail.environment import get_tasks as retail_domain_get_tasks
 from tau2.domains.retail.environment import (
     get_tasks_split as retail_domain_get_tasks_split,
 )
+from tau2.domains.retail_ownership import get_ownership_tasks
 from tau2.domains.telecom.environment import (
     get_environment_manual_policy as telecom_domain_get_environment_manual_policy,
 )
@@ -331,6 +332,7 @@ try:
         "retail",
         get_task_splits=retail_domain_get_tasks_split,
     )
+    registry.register_tasks(get_ownership_tasks, "retail_ownership")
 
     registry.register_domain(telecom_domain_get_environment_manual_policy, "telecom")
     registry.register_domain(

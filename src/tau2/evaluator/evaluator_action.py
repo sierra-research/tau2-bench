@@ -9,6 +9,7 @@ from tau2.data_model.message import (
 )
 from tau2.data_model.simulation import ActionCheck, RewardInfo
 from tau2.data_model.tasks import Action, RewardType, Task
+from tau2.domains.retail_ownership import evaluate_ownership
 from tau2.environment.toolkit import ToolType
 from tau2.evaluator.evaluator_base import EvaluatorBase
 
@@ -85,6 +86,10 @@ class ActionEvaluator(EvaluatorBase[Message]):
                 action_checks=[],
                 info={"note": "No evaluation criteria"},
                 reward_breakdown={RewardType.ACTION: 1.0},
+            )
+        if task.evaluation_criteria.retail_ownership:
+            return evaluate_ownership(
+                task.evaluation_criteria, full_trajectory, tool_types
             )
         golden_actions = task.evaluation_criteria.actions
         if not golden_actions:
@@ -177,6 +182,8 @@ class FullDuplexActionEvaluator(EvaluatorBase[Tick]):
                 info={"note": "No evaluation criteria"},
                 reward_breakdown={RewardType.ACTION: 1.0},
             )
+        if task.evaluation_criteria.retail_ownership:
+            raise ValueError("Retail ownership checks require turn-based messages.")
         golden_actions = task.evaluation_criteria.actions
         if not golden_actions:
             return RewardInfo(
