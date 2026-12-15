@@ -465,6 +465,31 @@ class KnowledgeTools(ToolKitBase):
         )
 
     @is_tool(ToolType.READ)
+    def get_cash_back_dispute_status(self, user_id: str) -> str:
+        """Look up a user's cash back disputes in cash_back_disputes.
+
+        Args:
+            user_id: The ID of the user who submitted the disputes.
+
+        Returns:
+            A JSON list of transaction IDs, statuses and resolutions (null if pending).
+        """
+        if not user_id:
+            return "Error: Missing required parameter: user_id"
+
+        disputes = query_db("cash_back_disputes", db=self.db, user_id=user_id)
+        return json.dumps(
+            [
+                {
+                    "transaction_id": dispute["transaction_id"],
+                    "status": dispute["status"],
+                    "resolution": dispute.get("resolution"),
+                }
+                for dispute in disputes
+            ]
+        )
+
+    @is_tool(ToolType.READ)
     def get_credit_card_accounts_by_user(self, user_id: str) -> str:
         """Get all credit card accounts for a user.
 
