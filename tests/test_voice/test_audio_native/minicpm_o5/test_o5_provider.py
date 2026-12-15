@@ -83,13 +83,29 @@ class TestO5AdapterFactory:
     """Test the adapter is registered correctly."""
 
     def test_provider_in_choices(self):
-        from tau2.cli import build_parser  # noqa: F401
+        import argparse
+
+        from tau2.cli import add_run_args
+
+        parser = argparse.ArgumentParser()
+        add_run_args(parser)
+        action = next(
+            a for a in parser._actions if "--audio-native-provider" in a.option_strings
+        )
+        assert "minicpm_o5" in action.choices
+
         import tau2.voice.audio_native.adapter as adapter_mod
 
         # The factory should have an o5 branch
         import inspect
         src = inspect.getsource(adapter_mod.create_adapter)
         assert '"minicpm_o5"' in src
+
+    def test_provider_in_config_literal(self):
+        from tau2.data_model.run_config import AudioNativeConfig
+
+        config = AudioNativeConfig(provider="minicpm_o5")
+        assert config.provider == "minicpm_o5"
 
     def test_provider_in_default_models(self):
         from tau2.config import DEFAULT_AUDIO_NATIVE_MODELS

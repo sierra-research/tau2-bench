@@ -34,11 +34,10 @@ except ImportError:  # pragma: no cover - older websockets
 INPUT_RATE = 16000
 OUTPUT_RATE = 24000
 DEFAULT_MODEL = "MiniCPM-o-5.0"
-DEFAULT_URL = os.environ.get("TAU2_O5_URL", "")
-QUEUE_TIMEOUT_S = float(os.environ.get("TAU2_O5_QUEUE_TIMEOUT_S", "600"))
-# generate_audio=true requires an explicit reference voice; path to a
-# 16 kHz mono WAV file, set via env var when needed
-DEFAULT_REF_AUDIO = os.environ.get("TAU2_O5_REF_AUDIO", "")
+# Environment variables (TAU2_O5_URL, TAU2_O5_REF_AUDIO, TAU2_O5_QUEUE_TIMEOUT_S,
+# TAU2_O5_PROTOCOL) are resolved at runtime — never at import time — so values
+# loaded later (dotenv, test fixtures) take effect.
+DEFAULT_QUEUE_TIMEOUT_S = 600.0
 # session.closed reasons that point at the deployment, not at what we sent
 INFRA_CLOSE = {
     "backend_error",
@@ -67,7 +66,12 @@ class O5RealtimeProvider:
             raise ValueError(
                 "O5 gateway token not provided. Set TAU2_O5_GATEWAY_TOKEN."
             )
-        self.url = url or DEFAULT_URL
+        resolved_url = url if url is not None else os.environ.get("TAU2_O5_URL", "")
+        if not resolved_url.strip():
+            raise ValueError(
+                "O5 URL not provided. Set TAU2_O5_URL or pass url explicitly."
+            )
+        self.url = resolved_url
         self.model = model or DEFAULT_MODEL
         self.protocol_version = protocol_version or os.environ.get(
             "TAU2_O5_PROTOCOL", "5"
@@ -136,8 +140,11 @@ class O5RealtimeProvider:
                 "unit_policy": {"unit_sec": float(os.environ.get("TAU2_O5_UNIT_SEC", "1.0"))},
             },
         }
-        if os.path.exists(DEFAULT_REF_AUDIO):
-            with open(DEFAULT_REF_AUDIO, "rb") as handle:
+        # generate_audio=true requires an explicit reference voice; path to a
+        # 16 kHz mono WAV file, set via env var when needed
+        ref_audio = os.environ.get("TAU2_O5_REF_AUDIO", "")
+        if ref_audio and os.path.exists(ref_audio):
+            with open(ref_audio, "rb") as handle:
                 payload["tts_prompt_audio"] = {
                     "source": "base64",
                     "format": "wav",
@@ -149,7 +156,10 @@ class O5RealtimeProvider:
                 "generate_audio=true needs tts_prompt_audio"
             )
         await self.ws.send(json.dumps({"type": "session.init", "payload": payload}))
-        deadline = asyncio.get_running_loop().time() + QUEUE_TIMEOUT_S
+        queue_timeout_s = float(
+            os.environ.get("TAU2_O5_QUEUE_TIMEOUT_S", str(DEFAULT_QUEUE_TIMEOUT_S))
+        )
+        deadline = asyncio.get_running_loop().time() + queue_timeout_s
         while True:
             remaining = deadline - asyncio.get_running_loop().time()
             if remaining <= 0:
