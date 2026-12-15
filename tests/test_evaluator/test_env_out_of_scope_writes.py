@@ -10,6 +10,7 @@ import pytest
 from tau2.data_model.message import AssistantMessage, ToolCall, UserMessage
 from tau2.domains.telecom.environment import get_environment, get_tasks
 from tau2.evaluator.evaluator_env import EnvironmentEvaluator
+from tau2.evaluator.policy_actions import policy_allowed_actions
 from tau2.scripts.recombine_rewards import recombine_reward
 
 MMS_TASK = "[mms_issue]bad_network_preference|break_app_both_permissions[PERSONA:Easy]"
@@ -136,3 +137,84 @@ def test_recombine_keeps_gate_for_env_assertion_basis():
     reward, breakdown = recombine_reward(reward_info, ["DB", "ENV_ASSERTION"])
     assert reward == 0.0
     assert breakdown == {"DB": 0.0, "ENV_ASSERTION": 1.0}
+
+
+LOCKED_SIM_TASK = (
+    "[service_issue]lock_sim_card_pin|overdue_bill_suspension[PERSONA:Easy]"
+)
+
+
+@pytest.fixture(scope="module")
+def all_telecom_tasks():
+    return {task.id: task for task in get_tasks("full")}
+
+
+def _policy_calls(task):
+    actions = policy_allowed_actions(
+        "telecom", task.initial_state.initialization_actions
+    )
+    return [(action.requestor, action.name, action.arguments) for action in actions]
+
+
+def test_locked_sim_tasks_allow_paying_and_resuming_before_transfer(
+    all_telecom_tasks,
+):
+    # The reference trajectory only transfers. The policy also lets the agent
+    # take the overdue payment and resume the line first, so those writes are
+    # not out of scope; transferring alone still passes.
+    task = all_telecom_tasks[LOCKED_SIM_TASK]
+    assert [name for _, name, _ in _policy_calls(task)] == [
+        "send_payment_request",
+        "make_payment",
+        "resume_line",
+    ]
+    transfer_only = _score(task, _gold_calls(task))
+    assert transfer_only.reward == 1.0
+    assert transfer_only.db_check.out_of_scope_writes == []
+
+    pay_and_resume = _score(task, _policy_calls(task) + _gold_calls(task))
+    assert pay_and_resume.db_check.out_of_scope_writes == []
+    assert pay_and_resume.reward == 1.0
+
+
+def test_policy_allowed_actions_do_not_allow_other_writes(all_telecom_tasks):
+    task = all_telecom_tasks[LOCKED_SIM_TASK]
+    extra = (
+        "assistant",
+        "refuel_data",
+        {"customer_id": "C1001", "line_id": "L1002", "gb_amount": 100},
+    )
+    reward_info = _score(task, _policy_calls(task) + [extra] + _gold_calls(task))
+    assert reward_info.reward == 0.0
+    # the refuel and the charge it adds to the bill are both reported
+    assert "lines[1].data_refueling_gb" in reward_info.db_check.out_of_scope_writes
+
+
+def test_no_resume_allowed_when_the_contract_has_ended():
+    from tau2.data_model.tasks import EnvFunctionCall
+
+    setup = [
+        EnvFunctionCall(
+            env_type="assistant",
+            func_name="suspend_line_for_overdue_bill",
+            arguments={
+                "customer_id": "C1001",
+                "line_id": "L1002",
+                "new_bill_id": "B1234321",
+                "contract_ended": True,
+            },
+        )
+    ]
+    names = [a.name for a in policy_allowed_actions("telecom", setup)]
+    assert names == ["send_payment_request", "make_payment"]
+
+
+def test_get_out_of_scope_writes_accepts_fields_written_by_allowed_actions():
+    from tau2.evaluator.evaluator_env import get_out_of_scope_writes
+
+    initial = {"a.x": 1, "b.y": 1, "c.z": 1}
+    gold = {"a.x": 2, "b.y": 1, "c.z": 1}
+    allowed = {"a.x": 2, "b.y": 2, "c.z": 1}
+    predicted = {"a.x": 2, "b.y": 2, "c.z": 2}
+    assert get_out_of_scope_writes(initial, gold, predicted) == ["b.y", "c.z"]
+    assert get_out_of_scope_writes(initial, gold, predicted, allowed) == ["c.z"]

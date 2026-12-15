@@ -11,6 +11,7 @@ from tau2.data_model.simulation import DBCheck, EnvAssertionCheck, RewardInfo
 from tau2.data_model.tasks import RewardType, Task
 from tau2.environment.environment import Environment
 from tau2.evaluator.evaluator_base import EvaluatorBase
+from tau2.evaluator.policy_actions import policy_allowed_actions
 from tau2.utils.transcript.views import tool_messages
 
 _MISSING = object()
@@ -39,6 +40,7 @@ def get_out_of_scope_writes(
     initial_db: Optional[dict[str, Any]],
     gold_db: Optional[dict[str, Any]],
     predicted_db: Optional[dict[str, Any]],
+    allowed_db: Optional[dict[str, Any]] = None,
 ) -> list[str]:
     """
     Agent-DB fields that the run changed but the reference trajectory does not.
@@ -47,14 +49,18 @@ def get_out_of_scope_writes(
     alternative ways of reaching the goal state are still accepted. Only
     writes to fields that the reference trajectory leaves untouched (for
     example suspending another line, or an unrequested data refuel) are
-    reported.
+    reported. `allowed_db` is the DB after the reference trajectory and the
+    actions the domain policy also allows for the task; the fields those
+    actions write are in scope too.
     """
     if initial_db is None or gold_db is None or predicted_db is None:
         return []
     changed_by_gold = {
         path
-        for path in initial_db.keys() | gold_db.keys()
-        if initial_db.get(path, _MISSING) != gold_db.get(path, _MISSING)
+        for reference_db in (gold_db, allowed_db)
+        if reference_db is not None
+        for path in initial_db.keys() | reference_db.keys()
+        if initial_db.get(path, _MISSING) != reference_db.get(path, _MISSING)
     }
     return sorted(
         path
@@ -62,6 +68,51 @@ def get_out_of_scope_writes(
         if path not in changed_by_gold
         and initial_db.get(path, _MISSING) != predicted_db.get(path, _MISSING)
     )
+
+
+def _replay_actions(environment: Environment, actions: list) -> None:
+    for action in actions:
+        try:
+            environment.make_tool_call(
+                tool_name=action.name,
+                requestor=action.requestor,
+                **action.arguments,
+            )
+        except Exception as e:
+            logger.warning(
+                f"Error in golden actions {action.name}({action.arguments}): {e}"
+            )
+
+
+def _allowed_agent_db(
+    task: Task,
+    environment_constructor: Callable[..., Environment],
+    env_kwargs: dict,
+    initialization_data,
+    initialization_actions,
+    message_history,
+    strict_replay: bool,
+) -> Optional[dict[str, Any]]:
+    """
+    The agent DB after the reference trajectory and the actions the domain
+    policy also allows for this task, or None if there are none.
+    """
+    environment = environment_constructor(**deepcopy(env_kwargs))
+    allowed_actions = policy_allowed_actions(
+        environment.domain_name, initialization_actions
+    )
+    if not allowed_actions:
+        return None
+    environment.set_state(
+        initialization_data=initialization_data,
+        initialization_actions=initialization_actions,
+        message_history=message_history,
+        strict=strict_replay,
+    )
+    _replay_actions(
+        environment, (task.evaluation_criteria.actions or []) + allowed_actions
+    )
+    return _dump_agent_db(environment)
 
 
 class EnvironmentEvaluator(EvaluatorBase[Message]):
@@ -183,6 +234,15 @@ class EnvironmentEvaluator(EvaluatorBase[Message]):
             initial_agent_db,
             _dump_agent_db(gold_environment),
             _dump_agent_db(predicted_environment),
+            _allowed_agent_db(
+                task,
+                environment_constructor,
+                env_kwargs,
+                initialization_data,
+                initialization_actions,
+                message_history,
+                strict_replay,
+            ),
         )
         db_check = DBCheck(
             db_match=db_match,
@@ -358,6 +418,15 @@ class FullDuplexEnvironmentEvaluator(EvaluatorBase[Tick]):
             initial_agent_db,
             _dump_agent_db(gold_environment),
             _dump_agent_db(predicted_environment),
+            _allowed_agent_db(
+                task,
+                environment_constructor,
+                env_kwargs,
+                initialization_data,
+                initialization_actions,
+                message_history,
+                strict_replay,
+            ),
         )
         db_check = DBCheck(
             db_match=db_match,

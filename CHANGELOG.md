@@ -43,6 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (#459). The fields are listed in `db_check.out_of_scope_writes`. Writes to
   fields the reference trajectory also writes are still left to the env
   assertions, so other paths to the goal state still pass.
+  Fields written by actions the domain policy also allows are in scope too
+  (`tau2/evaluator/policy_actions.py`): in telecom, a line suspended for an
+  overdue bill may be paid and, unless the contract has ended, resumed before
+  transferring, while transferring alone still passes.
 - Generation quality (Experience) is `voice-v2-experience-call-v2`. Live
   speech recorded without a transcript is a recording gap, as in the judge
   diagnostics: those utterances are left out and the rest of the call is
