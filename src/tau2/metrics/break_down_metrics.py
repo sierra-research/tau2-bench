@@ -116,13 +116,22 @@ def result_reward_analysis(results: Results):
     agent_write_tools, user_write_tools = get_write_tools(
         results.info.environment_info.domain_name
     )
+    skipped_count = 0
     for simulation in results.simulations:
+        if simulation.reward_info is None:
+            skipped_count += 1
+            continue
         reward_analysis = analyze_reward(
             simulation.reward_info, agent_write_tools, user_write_tools
         )
         reward_analysis["task_id"] = simulation.task_id
         reward_analysis["trial"] = simulation.trial
         rows.append(reward_analysis)
+    if skipped_count > 0:
+        logger.warning(
+            f"Skipped {skipped_count}/{len(results.simulations)} simulations "
+            "with missing reward_info"
+        )
     return pd.DataFrame(rows)
 
 
