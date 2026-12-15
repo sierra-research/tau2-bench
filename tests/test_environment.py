@@ -710,3 +710,21 @@ def test_environment_set_state_strict_flag(
             arguments={"user_id": "user_1", "expected_number": 2},
         )
     )
+
+
+def test_raising_env_assertion_scores_zero_instead_of_crashing():
+    """An assertion function that raises must fail the check, not grading."""
+    from tau2.registry import registry
+
+    task = next(
+        t
+        for t in registry.get_tasks_loader("mock")(None)
+        if t.id == "create_task_1_with_env_assertions"
+    )
+    info = EnvironmentEvaluator.calculate_reward(
+        environment_constructor=registry.get_env_constructor("mock"),
+        task=task,
+        full_trajectory=[],
+    )
+    assert info.reward == 0.0
+    assert [c.met for c in info.env_assertions] == [False]
