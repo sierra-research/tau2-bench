@@ -95,14 +95,24 @@ def deterministic_reward(domain: str, task: Task, actions: list[Action]) -> floa
         full_trajectory=history + messages,
     ).reward
     if RewardType.ACTION in task.evaluation_criteria.reward_basis:
-        env = initial_environment(domain, task)
-        tool_types = get_tool_types(env.tools)
-        if env.user_tools is not None:
-            tool_types.update(get_tool_types(env.user_tools))
-        reward *= ActionEvaluator.calculate_reward(
-            task=task, full_trajectory=messages, tool_types=tool_types
-        ).reward
+        reward *= _action_reward(domain, task, messages)
     return reward
+
+
+def _action_reward(domain: str, task: Task, messages: list[Message]) -> float:
+    env = initial_environment(domain, task)
+    tool_types = get_tool_types(env.tools)
+    if env.user_tools is not None:
+        tool_types.update(get_tool_types(env.user_tools))
+    return ActionEvaluator.calculate_reward(
+        task=task, full_trajectory=messages, tool_types=tool_types
+    ).reward
+
+
+def action_reward(domain: str, task: Task, actions: list[Action]) -> float:
+    """The action check alone, which the other checks can otherwise mask."""
+    _, messages = replay(domain, task, actions)
+    return _action_reward(domain, task, messages)
 
 
 def gold_actions(task: Task) -> list[Action]:

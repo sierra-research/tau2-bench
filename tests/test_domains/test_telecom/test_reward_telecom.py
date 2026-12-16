@@ -8,9 +8,11 @@ slow-marked test at the end of this file.
 
 import pytest
 
+from tau2.data_model.tasks import RewardType
 from tau2.registry import registry
 from tests.test_domains.reward_replay import (
     accepted_and_changed_db,
+    action_reward,
     agent_write_indices,
     deterministic_reward,
     drop,
@@ -114,6 +116,25 @@ def test_valid_but_wrong_argument_scores_zero(case):
 )
 def test_doing_nothing_scores_zero_when_gold_writes(task_id):
     assert deterministic_reward(DOMAIN, TASKS[task_id], []) == 0.0
+
+
+@pytest.mark.parametrize(
+    "task_id",
+    [
+        task_id
+        for task_id, task in TASKS.items()
+        if RewardType.ACTION in task.evaluation_criteria.reward_basis
+        and task.evaluation_criteria.actions
+    ],
+)
+def test_action_check_alone_needs_every_reference_action(task_id):
+    """The environment checks fail on the same runs, so they would hide a broken action check."""
+    task = TASKS[task_id]
+    actions = gold_actions(task)
+    assert action_reward(DOMAIN, task, actions) == 1.0
+    for index in WRITES[task_id]:
+        assert action_reward(DOMAIN, task, drop(actions, index)) == 0.0
+    assert action_reward(DOMAIN, task, []) == 0.0
 
 
 @pytest.mark.slow
