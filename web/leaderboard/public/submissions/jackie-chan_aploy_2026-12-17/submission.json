@@ -1,0 +1,87 @@
+{
+  "model_name": "Jackie Chan",
+  "model_organization": "Aploy (Neuma AI)",
+  "submitting_organization": "Aploy (Neuma AI)",
+  "submission_date": "2026-12-17",
+  "submission_type": "custom",
+  "modality": "text",
+  "contact_info": {
+    "email": "dustin@aploy.ai",
+    "name": "Dustin",
+    "github": null
+  },
+  "results": {
+    "retail": {
+      "pass_1": 81.35964912280701,
+      "pass_2": 75.43859649122807,
+      "pass_3": 71.9298245614035,
+      "pass_4": 69.2982456140351,
+      "cost": 0.011097081469298246,
+      "retrieval_config": null
+    },
+    "airline": {
+      "pass_1": 85.5,
+      "pass_2": 79.33333333333333,
+      "pass_3": 73.5,
+      "pass_4": 68.0,
+      "cost": 0.020014907250000002,
+      "retrieval_config": null
+    },
+    "telecom": {
+      "pass_1": 98.46491228070175,
+      "pass_2": 97.22222222222223,
+      "pass_3": 96.27192982456141,
+      "pass_4": 95.6140350877193,
+      "cost": 0.01704208131578947,
+      "retrieval_config": null
+    },
+    "banking_knowledge": {
+      "pass_1": 52.31958762886598,
+      "pass_2": 42.611683848797256,
+      "pass_3": 37.371134020618555,
+      "pass_4": 34.02061855670103,
+      "cost": 0.19458798711340208,
+      "retrieval_config": "openai_embeddings_grep"
+    }
+  },
+  "is_new": true,
+  "trajectories_available": true,
+  "trajectory_files": {
+    "airline": "jackie-chan_airline_4trials.json",
+    "retail": "jackie-chan_retail_4trials.json",
+    "telecom": "jackie-chan_telecom_4trials.json",
+    "banking_knowledge": "jackie-chan_banking_knowledge_4trials.json"
+  },
+  "references": [
+    {
+      "title": "Pawly AWM — Action World Model (Aploy / Neuma AI)",
+      "url": "https://developer.aploy.ai/awm",
+      "type": "documentation"
+    },
+    {
+      "title": "Pawly — Action Infrastructure for AI Agents",
+      "url": "https://developer.aploy.ai/pawly",
+      "type": "documentation"
+    },
+    {
+      "title": "Pawly Open-Source SDK & CLI (GitHub)",
+      "url": "https://github.com/dustin-aploy/open_pawly",
+      "type": "github"
+    }
+  ],
+  "methodology": {
+    "evaluation_date": "2026-12-16",
+    "tau2_bench_version": "1.0.1",
+    "user_simulator": "openai/gpt-6-luna",
+    "notes": "Jackie Chan is powered by Pawly (Aploy / Neuma AI). The system is built around AWM (Action World Model), a zero-prompt-invasion action execution layer that models tool dynamics, action contracts, state transitions, and runtime verification behind the standard agent interface while leaving all benchmark-supplied agent and user system prompts completely unmodified (0 bytes added). Evaluated with AWM-guided adaptive routing (capped at <= high reasoning) and hybrid retrieval for banking_knowledge (retrieval_config: openai_embeddings_grep) across all 375 base-split tasks x 4 independent trials = 1,500 simulations (seed 300, 0 infrastructure errors).",
+    "verification": {
+      "modified_prompts": false,
+      "omitted_questions": false,
+      "details": "100% unmodified official tau2-bench v1.0.1 tasks, environments, user simulator prompts, and agent system prompts (1,500/1,500 episodes verified zero_prompt_invasion=True). All 375 tasks x 4 trials = 1,500 simulations scored with 0 errors."
+    }
+  },
+  "voice_config": null,
+  "interaction_metrics": null,
+  "model_release": null,
+  "reasoning_effort": "adaptive (<= high)"
+}
