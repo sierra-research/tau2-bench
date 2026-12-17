@@ -1,4 +1,6 @@
 import json
+from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from copy import deepcopy
 from datetime import date, datetime
 from typing import Any, Literal, Optional
@@ -296,11 +298,16 @@ class Environment:
         initialization_actions: Optional[list[EnvFunctionCall]],
         message_history: list[Message],
         strict: bool = True,
+        *,
+        observe_step: Callable[[int, ToolCall], AbstractContextManager] | None = None,
     ):
         """
         Set the state of the environment given initialization data and a list of messages.
 
         Args:
+            observe_step: Optional context around each executed mutating call.
+                Its index counts all call/result pairs in the transcript, including
+                skipped ones, so an observer can exclude the task's prehistory.
             strict: When True (default), raise if a replayed mutating tool call
                 returns different content than the recorded ToolMessage. When
                 False, log a warning instead and continue the replay. Lenient
@@ -370,7 +377,7 @@ class Environment:
                 self.run_env_function_call(action)
 
         action_responses = get_actions_from_messages(message_history)
-        for tool_call, expected_response in action_responses:
+        for index, (tool_call, expected_response) in enumerate(action_responses):
             if expected_response.execution_status == "rejected":
                 # The orchestrator rejected this call before the environment
                 # executed it. Failed executed calls still replay normally:
@@ -395,7 +402,8 @@ class Environment:
             # comparison issues.
             if not self._is_mutating_tool(tool_call.name):
                 continue
-            response = self.get_response(tool_call)
+            with observe_step(index, tool_call) if observe_step else nullcontext():
+                response = self.get_response(tool_call)
             try:
                 content = json.loads(response.content)
             except json.JSONDecodeError:
