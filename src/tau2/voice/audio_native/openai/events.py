@@ -77,6 +77,7 @@ class OutputItemAddedEvent(BaseRealtimeEvent):
 
 class OutputItemDoneEvent(BaseRealtimeEvent):
     type: Literal["response.output_item.done"]
+    response_id: Optional[str] = Field(default=None, exclude=True)
     item_id: Optional[str] = None
     item: Optional[dict] = None
 
@@ -85,6 +86,7 @@ class ResponseDoneEvent(BaseRealtimeEvent):
     type: Literal["response.done"]
     response_id: Optional[str] = None
     status: Optional[str] = None
+    item_statuses: dict[str, str] = Field(default_factory=dict, exclude=True)
     usage: Optional[dict] = None
 
 
@@ -168,6 +170,9 @@ class ResponseCreatedEvent(BaseRealtimeEvent):
 
 class ContentPartAddedEvent(BaseRealtimeEvent):
     type: Literal["response.content_part.added"]
+    response_id: Optional[str] = None
+    item_id: Optional[str] = None
+    part_type: Optional[str] = None
 
 
 class ContentPartDoneEvent(BaseRealtimeEvent):
@@ -277,17 +282,35 @@ def _extract_event_fields(event_type: str, raw_data: dict) -> dict:
         item = raw_data.get("item", {})
         result.update(
             {
+                "response_id": raw_data.get("response_id"),
                 "item_id": item.get("id"),
                 "item": item,
             }
         )
 
+    elif event_type == "response.content_part.added":
+        result.update(
+            response_id=raw_data.get("response_id"),
+            item_id=raw_data.get("item_id"),
+            part_type=(raw_data.get("part") or {}).get("type"),
+        )
+
     elif event_type == "response.done":
         response = raw_data.get("response", {})
+        output = response.get("output")
         result.update(
             {
                 "response_id": response.get("id"),
                 "status": response.get("status"),
+                # Keep only the item outcomes. The output snapshot must
+                # never supply text for an item that was not played.
+                "item_statuses": {
+                    item["id"]: item["status"]
+                    for item in (output if isinstance(output, list) else ())
+                    if isinstance(item, dict)
+                    and isinstance(item.get("id"), str)
+                    and item.get("status") in ("completed", "incomplete")
+                },
                 "usage": response.get("usage"),
             }
         )

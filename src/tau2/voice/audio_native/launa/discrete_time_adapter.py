@@ -58,6 +58,7 @@ class DiscreteTimeLaunaAdapter(DiscreteTimeOpenAIAdapter):
         self._chunk_size = int(LAUNA_SAMPLE_RATE * 2 * self._voip_interval_ms / 1_000)
         self._cancelled_audio_items: set[str] = set()
         self._last_audio_item_id: Optional[str] = None
+        self._onset_prefix_chunks = 0
 
     @property
     def provider(self) -> LaunaRealtimeWSProvider:
@@ -91,6 +92,7 @@ class DiscreteTimeLaunaAdapter(DiscreteTimeOpenAIAdapter):
         tick_start: float,
     ) -> None:
         provider_audio = self._converter.convert_input(user_audio)
+        self._onset_prefix_chunks = 0
         await super()._execute_tick(
             provider_audio,
             tick_number,
@@ -128,9 +130,11 @@ class DiscreteTimeLaunaAdapter(DiscreteTimeOpenAIAdapter):
             if not transcript.transcript_received:
                 transcript.add_transcript(event.transcript)
 
+        previous_onset = result.interruption_audio_start_ms
         await super()._process_event(result, event)
 
         if isinstance(event, ResponseCancelledEvent):
+            self._current_item_id = None
             # The cancellation signal must stop playback even if no speech-start
             # event arrived. Remember item IDs so late chunks cannot resume it.
             chunks = result.agent_audio_chunks + self._buffered_agent_audio
@@ -141,8 +145,7 @@ class DiscreteTimeLaunaAdapter(DiscreteTimeOpenAIAdapter):
                 self._cancelled_audio_items.add(self._last_audio_item_id)
             buffered_bytes = sum(len(data) for data, _ in self._buffered_agent_audio)
             self._buffered_agent_audio.clear()
-            if not result.was_truncated:
-                discarded = result.truncated_audio_bytes + result.agent_audio_bytes
+            if result.interruption_audio_start_ms is None:
                 result.truncate_agent_audio(
                     item_id=self._last_audio_item_id,
                     audio_start_ms=result.cumulative_user_audio_at_tick_start_ms,
@@ -151,14 +154,24 @@ class DiscreteTimeLaunaAdapter(DiscreteTimeOpenAIAdapter):
                     ),
                     bytes_per_tick=result.bytes_per_tick,
                 )
-                result.agent_audio_chunks.clear()
-                result.truncated_audio_bytes = discarded
                 result.vad_events.append("interrupted")
-            # Preserve a preceding speech-start event's more precise timing.
+            else:
+                # This service's interruption is not response-scoped. Drop
+                # audio added since the onset, preserving the timed prefix.
+                # The entire closed queue might have fit before the onset.
+                # In that case no earlier call actually truncated playback.
+                tail = result.agent_audio_chunks[self._onset_prefix_chunks :]
+                if tail:
+                    result.was_truncated = True
+                    result.truncation_applied = True
+                result.truncated_audio_bytes += sum(len(data) for data, _ in tail)
+                del result.agent_audio_chunks[self._onset_prefix_chunks :]
             result.truncated_audio_bytes += buffered_bytes
             self._output_converter.reset()
 
         if isinstance(event, SpeechStartedEvent):
+            if previous_onset != result.interruption_audio_start_ms:
+                self._onset_prefix_chunks = len(result.agent_audio_chunks)
             if result.skip_item_id:
                 self._cancelled_audio_items.add(result.skip_item_id)
             self._output_converter.reset()

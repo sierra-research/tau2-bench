@@ -19,6 +19,7 @@ from tau2.voice.audio_native.launa.config import validate_endpoint
 from tau2.voice.audio_native.launa.provider import _NoRedirectConnect
 from tau2.voice.audio_native.openai.events import (
     AudioDeltaEvent,
+    AudioDoneEvent,
     AudioTranscriptDeltaEvent,
     AudioTranscriptDoneEvent,
     FunctionCallArgumentsDoneEvent,
@@ -293,6 +294,68 @@ class TestProviderAudioReceive(LaunaTestCase):
             actual[2].get_played_agent_audio(), TELEPHONY_ULAW_SILENCE * 400
         )
         self.assertEqual(adapter._buffered_agent_audio, [])
+
+    async def test_cancel_after_onset_discards_only_the_unplayed_tail(self):
+        for onset, repeat in ((50, False), (75, False), (50, True), (75, True)):
+            with self.subTest(onset=onset, repeat=repeat):
+                speech = SpeechStartedEvent(
+                    type="input_audio_buffer.speech_started",
+                    item_id="u",
+                    audio_start_ms=onset,
+                )
+                cancel = ResponseCancelledEvent(type="response.cancelled")
+                adapter, ticks = await self.run_event_ticks(
+                    [
+                        [self.audio("old")],
+                        [
+                            speech,
+                            self.audio("intervening"),
+                            *([speech] if repeat else []),
+                            cancel,
+                        ],
+                        [self.audio("intervening")],
+                        [self.audio("replacement")],
+                    ]
+                )
+                self.assertIn("intervening", adapter._cancelled_audio_items)
+                self.assertEqual(ticks[1].agent_audio_bytes, (onset - 50) * 8)
+                self.assertNotIn("intervening", ticks[1].item_ids)
+                self.assertEqual(ticks[2].agent_audio_bytes, 0)
+                self.assertEqual(ticks[3].item_ids, ["replacement"])
+
+    async def test_cancel_after_closed_audio_keeps_only_the_timed_prefix(self):
+        # At 24 kHz, 1,680 PCM samples provide 70 ms of audio across 50 ms ticks.
+        old = self.audio("old", b"\x10\x20" * 1680)
+        end = AudioDoneEvent(type="response.output_audio.done", item_id="old")
+        cancel = ResponseCancelledEvent(type="response.cancelled")
+        for onset in (69, 70, 75):
+            speech = SpeechStartedEvent(
+                type="input_audio_buffer.speech_started",
+                item_id="u",
+                audio_start_ms=onset,
+            )
+            with self.subTest(onset=onset):
+                _, delayed = await self.run_event_ticks(
+                    [[old], [end, speech], [cancel]]
+                )
+                adapter, actual = await self.run_event_ticks(
+                    [
+                        [old],
+                        [end, speech, self.audio("between"), cancel],
+                        [self.audio("between")],
+                    ]
+                )
+                self.assertEqual(actual[1].interruption_audio_start_ms, onset)
+                self.assertEqual(actual[1].agent_audio_bytes, (min(onset, 70) - 50) * 8)
+                self.assertEqual(
+                    actual[1].agent_audio_data, delayed[1].agent_audio_data
+                )
+                self.assertEqual(
+                    actual[1].truncated_audio_bytes, (270 - min(onset, 70)) * 8
+                )
+                self.assertTrue(actual[1].was_truncated)
+                self.assertEqual(actual[2].agent_audio_bytes, 0)
+                self.assertIn("between", adapter._cancelled_audio_items)
 
     async def test_native_tick_lifecycle(self):
         adapter = DiscreteTimeLaunaAdapter(
