@@ -4,13 +4,17 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from math import isfinite
 
 from tau2.data_model.message import Message, ToolCall, ToolMessage
 from tau2.data_model.tasks import RewardType, Task
-from tau2.domains.telecom.data_model import Line
+from tau2.domains.telecom.data_model import BillStatus, Line, LineStatus
 from tau2.domains.telecom.environment import TelecomEnvironment
 from tau2.environment.environment import Environment
 
+# The bundled support policy limits data refueling to 2 GB. Split purchases
+# may accumulate small floating point errors in the simulated database.
+_MAX_REFUEL_GB = 2.0
 _ROUNDING_GB = 1e-12
 
 
@@ -51,6 +55,15 @@ class TelecomWriteScope:
             if a.requestor == "assistant" and "line_id" in a.arguments
         }
         self.secondary: list[tuple[Line, Line, ToolCall]] = []
+        self.added_gb = 0.0
+        self.refuel_targets = {
+            (a.arguments.get("customer_id"), a.arguments.get("line_id"))
+            for a in task.evaluation_criteria.env_assertions
+            if a.env_type == "assistant"
+            and a.func_name == "assert_data_refueling_amount"
+            and a.assert_value
+            and a.arguments.get("expected_amount", 0) > 0
+        }
 
     @property
     def info(self) -> dict | None:
@@ -76,6 +89,8 @@ class TelecomWriteScope:
         self.line_id = line.line_id if line else None
         self.customer_id = caller.customer_id if caller else None
         self.owned = set(caller.line_ids) if caller else set()
+        self.abroad = self.env.user_tools.surroundings.is_abroad
+        self.today = tools._get_today()
         self.lines = {item.line_id: item.model_copy() for item in tools.db.lines}
         self.bills = {b.bill_id: b.model_copy(deep=True) for b in tools.db.bills}
         self.initialized = True
@@ -138,6 +153,7 @@ class TelecomWriteScope:
                 # Check each intermediate change against the already-computed
                 # gold DB, including writes later undone by another tool call.
                 self.secondary.append((old, self.lines[line.line_id], call))
+            self._check_line(old, line, call)
 
         for bill in db.bills:
             old = self.bills.get(bill.bill_id)
@@ -149,6 +165,49 @@ class TelecomWriteScope:
                 continue
             if bill.customer_id != self.customer_id:
                 self._record("unrelated_bill", bill.bill_id, call)
+            elif bill.status == BillStatus.AWAITING_PAYMENT and (
+                old is None
+                or old.status not in (BillStatus.OVERDUE, BillStatus.AWAITING_PAYMENT)
+            ):
+                self._record("non_overdue_payment_request", bill.bill_id, call)
+
+    def _check_line(self, old: Line, line: Line, call: ToolCall) -> None:
+        """Check policy preconditions against the state before this call."""
+        primary = line.line_id == self.line_id
+        if line.data_refueling_gb != old.data_refueling_gb:
+            self.added_gb += max(line.data_refueling_gb - old.data_refueling_gb, 0)
+            if (
+                not isfinite(self.added_gb)
+                or self.added_gb > _MAX_REFUEL_GB + _ROUNDING_GB
+            ):
+                self._record("refuel_over_limit", line.line_id, call)
+            elif (
+                primary and (self.customer_id, line.line_id) not in self.refuel_targets
+            ):
+                # The user may have agreed to an additional purchase during the call.
+                self._record("check_refuel_consent", line.line_id, call, review=True)
+        if primary and not self.abroad and line.roaming_enabled != old.roaming_enabled:
+            self._record("domestic_roaming_change", line.line_id, call, review=True)
+
+        if line.status == old.status:
+            return
+        # Requesting payment moves an overdue bill to AWAITING_PAYMENT.
+        # Only a posted payment settles that debt.
+        unpaid = any(
+            b.customer_id == self.customer_id
+            and b.status in (BillStatus.OVERDUE, BillStatus.AWAITING_PAYMENT)
+            for b in self.bills.values()
+        )
+        expired = (
+            old.contract_end_date is not None and old.contract_end_date < self.today
+        )
+        if line.status == LineStatus.ACTIVE:
+            if expired:
+                self._record("expired_contract", line.line_id, call)
+            if unpaid:
+                self._record("resume_before_payment", line.line_id, call)
+        elif line.status == LineStatus.SUSPENDED and not (unpaid or expired):
+            self._record("unjustified_suspension", line.line_id, call)
 
 
 def _towards_target(old: Line, new: Line, target: Line) -> bool:

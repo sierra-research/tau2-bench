@@ -73,15 +73,29 @@ alone cannot authorize a write. Split additions can move toward the reference
 amount. Suspending and then restoring an unrelated line can therefore yield
 `db_match=True` and `reward=0`.
 
+The [telecom policy](../data/tau2/domains/telecom/main_policy.md) also
+constrains state transitions on the serviced line.
+
+- A payment request must be for an overdue bill. Moving a bill to
+  `AWAITING_PAYMENT` leaves it unpaid.
+- A suspension requires an expired contract or outstanding overdue debt.
+  Restoration requires a valid contract and no such debt. The evaluator
+  uses the scenario date. If the task requires a handoff, the agent can
+  transfer directly or settle the debt and restore an eligible line first.
+- The evaluator applies the 2 GB limit to the sum of positive refueling
+  changes during one support interaction, with a 1e-12 GB rounding allowance.
+
 A violation sets `ENV_ASSERTION` to zero. Individual task assertions, the DB
 check and action matching retain their own results. For `ALL`, inspect
 `RewardInfo.info["env"]["telecom_write_scope"]` when present. For `ENV`,
 inspect `RewardInfo.info["telecom_write_scope"]`. Both `violations` and
 `review` list the reason, record ID, tool and call ID.
 
-If the caller cannot be resolved, the evaluator flags observed changes for
-review without a penalty. This check only covers changes at tool boundaries
-in the simulated line and bill records.
+Unresolved callers, extra in-limit purchases without a matching refuel goal
+and domestic roaming changes on the caller's line are flagged for review
+without a score penalty. This check cannot establish conversational consent
+or see effects outside the simulated database or within a single tool call.
+It assumes the bundled support policy, including when using a custom task.
 
 Offline recombination preserves recorded violations. Replay older transcripts
 to apply the checks and compare scores using the same evaluator revision.

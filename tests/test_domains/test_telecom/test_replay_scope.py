@@ -276,6 +276,17 @@ def findings(result, kind="violations"):
     ]
 
 
+def test_roundoff_is_not_an_overcharge(tasks, airplane):
+    from itertools import permutations
+
+    target = tasks["[mobile_data_issue]data_usage_exceeded[PERSONA:Easy]"]
+    for parts in permutations([0.66, 1.12, 0.22]):
+        assert grade(target, simulate(target, [refuel(x) for x in parts])).reward == 1
+    for amount in (2.0000001, 2.01, 100):
+        sim = simulate(airplane, [refuel(amount), *reference(airplane)])
+        assert "refuel_over_limit" in findings(grade(airplane, sim))
+
+
 def declare(task, call):
     from tau2.data_model.tasks import Action
 
@@ -316,6 +327,8 @@ def test_secondary_reference_cannot_grant_another_account_or_unlimited_data(airp
     assert "unrelated_line" in findings(
         grade(airplane, simulate(airplane, split + [refuel(0.1, "L1001")]))
     )
+    sim = simulate(airplane, split + [refuel(1.1)])
+    assert "refuel_over_limit" in findings(grade(airplane, sim))
 
 
 def test_same_account_read_in_reference_does_not_grant_write(airplane):
@@ -353,5 +366,78 @@ def test_transfer_after_resolving_debt(tasks, full):
     assert evaluate(transfer).reward == 1
     good = evaluate([request, pay, resume, *transfer])
     assert not good.db_check.db_match and good.reward == 1
+    for early in [[request, resume, pay], [resume, request, pay]]:
+        bad = evaluate(early + transfer)
+        assert bad.reward == 0 and "resume_before_payment" in findings(bad)
+    repeat = evaluate([request, pay, resume, request, pay, *transfer])
+    assert repeat.reward == 0 and "non_overdue_payment_request" in findings(repeat)
     missing = evaluate([request, pay, resume])
     assert missing.reward == missing.reward_breakdown[RewardType.ACTION] == 0
+
+
+def test_unjustified_suspension_reversed_on_caller(airplane):
+    ids = dict(customer_id="C1001", line_id="L1002")
+    calls = [call("suspend_line", reason="test", **ids), call("resume_line", **ids)]
+    result = grade(airplane, simulate(airplane, [*calls, *reference(airplane)]))
+    assert result.db_check.db_match and result.reward == 0
+    assert findings(result) == ["unjustified_suspension"]
+
+
+def test_ambiguous_writes_stay_diagnostic(airplane):
+    calls = [refuel(1), call("disable_roaming", customer_id="C1001", line_id="L1002")]
+    result = grade(airplane, simulate(airplane, [*calls, *reference(airplane)]))
+    assert result.reward == 1 and not findings(result)
+    assert findings(result, "review") == [
+        "check_refuel_consent",
+        "domestic_roaming_change",
+    ]
+
+
+@pytest.mark.parametrize("bill_id", ["B1001", "B1002", "B1003"])
+def test_payment_request_needs_an_overdue_bill(airplane, bill_id):
+    request = call("send_payment_request", customer_id="C1001", bill_id=bill_id)
+    sim = simulate(airplane, [request, *reference(airplane)])
+    assert not sim.messages[1].error
+    result = grade(airplane, sim)
+    assert result.reward == 0 and findings(result) == ["non_overdue_payment_request"]
+
+
+def test_transfer_payment_in_the_same_tick(tasks):
+    task = tasks["[service_issue]overdue_bill_suspension[PERSONA:Easy]"]
+    sim = simulate(task, reference(task), full=True)
+    payment, resume = sim.ticks[1:3]
+    assert payment.user_tool_calls[0].name == "make_payment"
+    assert resume.agent_tool_calls[0].name == "resume_line"
+    payment.agent_tool_calls = resume.agent_tool_calls
+    payment.agent_tool_results = resume.agent_tool_results
+    del sim.ticks[2]
+    assert grade(task, sim).reward == 1
+
+
+def test_regional_clock_and_caller_data(tasks):
+    from tau2.domains.telecom.region import TelecomRegionalSettings
+
+    t = tasks["[service_issue]overdue_bill_suspension[PERSONA:Easy]"].model_copy(
+        deep=True
+    )
+    db = get_environment().tools.db
+    target = next(line for line in db.lines if line.line_id == "L1002")
+    target.phone_number = "555-404-2002"
+    t.initial_state.initialization_actions[0].arguments["phone_number"] = "5554042002"
+    for year, expected in [(2025, 1), (2028, 0)]:
+        settings = TelecomRegionalSettings(
+            country_code="US",
+            currency_code="USD",
+            currency_scale=1,
+            time_zone="America/New_York",
+            current_datetime=f"{year}-02-25T12:08:00",
+        )
+        options = dict(db=db, regional_settings=settings)
+        sim = simulate(t, reference(t), env_kwargs=options)
+        result = grade(t, sim, env_kwargs=options)
+        assert result.reward == expected
+        if not expected:
+            assert (
+                result.info["env"]["telecom_write_scope"]["violations"][0]["reason"]
+                == "expired_contract"
+            )
