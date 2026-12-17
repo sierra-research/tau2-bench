@@ -28,7 +28,9 @@ Usage:
 """
 
 import asyncio
+import audioop
 import uuid
+from collections import deque
 from typing import Any, Dict, List, Optional, Tuple
 
 from loguru import logger
@@ -39,8 +41,10 @@ from tau2.config import (
     DEFAULT_AUDIO_NATIVE_TICK_TIMEOUT_BUFFER,
     DEFAULT_GEMINI_INPUT_SAMPLE_RATE,
     DEFAULT_GEMINI_OUTPUT_SAMPLE_RATE,
+    DEFAULT_GEMINI_SPEECH_PEAK_THRESHOLD,
 )
 from tau2.data_model.message import ToolCall
+from tau2.data_model.transcript import LiveTranscriptFragment, LiveTranscriptTick
 from tau2.data_model.usage import UsageRecord
 from tau2.environment.tool import Tool
 from tau2.voice.audio_native.adapter import DiscreteTimeAdapter
@@ -54,6 +58,7 @@ from tau2.voice.audio_native.gemini.events import (
     GeminiInputTranscriptionEvent,
     GeminiInterruptionEvent,
     GeminiSessionResumptionEvent,
+    GeminiSpeechStartedEvent,
     GeminiTextDeltaEvent,
     GeminiTimeoutEvent,
     GeminiTurnCompleteEvent,
@@ -104,6 +109,7 @@ class DiscreteTimeGeminiAdapter(DiscreteTimeAdapter):
         max_resumptions: int = 3,
         resume_only_on_timeout: bool = True,
         language: Optional[str] = None,
+        speech_peak_threshold: int = DEFAULT_GEMINI_SPEECH_PEAK_THRESHOLD,
     ):
         """Initialize the discrete-time Gemini adapter.
 
@@ -125,6 +131,10 @@ class DiscreteTimeGeminiAdapter(DiscreteTimeAdapter):
                 when the connection closes due to the planned ~10 minute timeout
                 (indicated by a GoAway message). If False, attempt resumption
                 on any connection close.
+            speech_peak_threshold: Peak PCM16 amplitude above which delivered
+                agent audio counts as speech. Defaults to
+                DEFAULT_GEMINI_SPEECH_PEAK_THRESHOLD (500) to filter low-level
+                idle noise from continuous-audio models.
         """
         super().__init__(tick_duration_ms, send_audio_instant=send_audio_instant)
 
@@ -147,6 +157,7 @@ class DiscreteTimeGeminiAdapter(DiscreteTimeAdapter):
         self.reasoning_effort = reasoning_effort
         self._max_resumptions = max_resumptions
         self._resume_only_on_timeout = resume_only_on_timeout
+        self.speech_peak_threshold = speech_peak_threshold
 
         # Provider - created lazily if not provided (auto-detects auth from env)
         self._provider = provider
@@ -164,6 +175,12 @@ class DiscreteTimeGeminiAdapter(DiscreteTimeAdapter):
 
         # Gemini-specific: maps synthetic call_id -> (original_gemini_id, function_name)
         self._tool_call_info: Dict[str, Tuple[str, str]] = {}
+
+        # Continuous-audio LiveTranscriptTick state.
+        self._continuous_audio: bool = False
+        self._received_audio_bytes: int = 0
+        self._played_audio_bytes: int = 0
+        self._live_transcript_deltas: deque[Tuple[int, str]] = deque()
 
     @property
     def provider(self) -> GeminiLiveProvider:
@@ -270,6 +287,31 @@ class DiscreteTimeGeminiAdapter(DiscreteTimeAdapter):
         if self._owns_provider and self._provider is not None:
             await self.provider.disconnect()
 
+    def clear_buffers(self) -> None:
+        """Reset all internal tick state, including continuous-audio queues."""
+        super().clear_buffers()
+        self._continuous_audio = False
+        self._received_audio_bytes = 0
+        self._played_audio_bytes = 0
+        self._live_transcript_deltas.clear()
+
+    def _is_continuous_audio(self) -> bool:
+        """Whether this session streams continuous output audio."""
+        if not self._continuous_audio and self._provider is not None:
+            if getattr(self._provider, "is_continuous_audio", False) is True:
+                self._continuous_audio = True
+        return self._continuous_audio
+
+    def _live_session_id(self) -> str:
+        """Stable session ID for LiveTranscriptTick grouping."""
+        if self._provider is not None:
+            sid = getattr(self._provider, "live_session_id", None) or getattr(
+                self._provider, "session_id", None
+            )
+            if sid:
+                return str(sid)
+        return "gemini-live"
+
     def run_tick(
         self, user_audio: bytes, tick_number: Optional[int] = None
     ) -> TickResult:
@@ -292,11 +334,59 @@ class DiscreteTimeGeminiAdapter(DiscreteTimeAdapter):
         self._tick_count = tick_number + 1
 
         try:
-            return self._bg_loop.run_coroutine(
+            result = self._bg_loop.run_coroutine(
                 self._async_run_tick(user_audio, tick_number),
                 timeout=self.tick_duration_ms / 1000
                 + DEFAULT_AUDIO_NATIVE_TICK_TIMEOUT_BUFFER,
             )
+            self._played_audio_bytes += len(result.agent_audio_data)
+            pcm = audioop.ulaw2lin(result.agent_audio_data, 2)
+            result.contains_speech = (
+                bool(pcm) and audioop.max(pcm, 2) > self.speech_peak_threshold
+            )
+            if self._is_continuous_audio():
+                live_tick = LiveTranscriptTick(session_id=self._live_session_id())
+                released: List[str] = []
+                while (
+                    self._live_transcript_deltas
+                    and self._live_transcript_deltas[0][0] <= self._played_audio_bytes
+                ):
+                    pos, delta_text = self._live_transcript_deltas.popleft()
+                    released.append(delta_text)
+                    live_tick.fragments.append(
+                        LiveTranscriptFragment(
+                            speaker="agent",
+                            text=delta_text,
+                            ingress_audio_bytes=pos,
+                        )
+                    )
+                if result.was_truncated:
+                    self._live_transcript_deltas = deque(
+                        (pos, txt)
+                        for pos, txt in self._live_transcript_deltas
+                        if pos <= self._played_audio_bytes
+                    )
+                    buffered_bytes = sum(len(c[0]) for c in self._buffered_agent_audio)
+                    self._received_audio_bytes = (
+                        self._played_audio_bytes + buffered_bytes
+                    )
+                result.proportional_transcript = "".join(released)
+                frame_bytes = self.audio_format.sample_rate * 2 // 50
+                for offset in range(0, len(pcm), frame_bytes):
+                    frame = pcm[offset : offset + frame_bytes]
+                    if audioop.max(frame, 2) > self.speech_peak_threshold:
+                        live_tick.speech_intervals_ms.append(
+                            (
+                                offset * 500 / self.audio_format.sample_rate,
+                                (offset + len(frame))
+                                * 500
+                                / self.audio_format.sample_rate,
+                            )
+                        )
+                result.live_transcript = live_tick
+            elif self._played_audio_bytes > 0 and self._live_transcript_deltas:
+                self._live_transcript_deltas.clear()
+            return result
         except Exception as e:
             logger.error(f"Error in run_tick (tick={tick_number}): {e}")
             raise
@@ -401,9 +491,10 @@ class DiscreteTimeGeminiAdapter(DiscreteTimeAdapter):
         for event in events:
             self._process_event(result, event, gemini_audio_received)
 
-        # Convert Gemini audio to telephony format and add to result
+        # Convert any remaining deferred audio chunks (for subclass/test callers)
         for gemini_bytes, item_id in gemini_audio_received:
             telephony_bytes = self._audio_converter.convert_output(gemini_bytes)
+            self._received_audio_bytes += len(telephony_bytes)
             result.agent_audio_chunks.append((telephony_bytes, item_id))
 
     def _process_event(
@@ -428,8 +519,11 @@ class DiscreteTimeGeminiAdapter(DiscreteTimeAdapter):
                 result.truncated_audio_bytes += estimated_telephony_bytes
                 return
 
-            # Store Gemini audio for conversion after tick
-            gemini_audio_received.append((event.data, item_id))
+            # Convert Gemini audio to telephony format inline so byte positions
+            # stay aligned with interleaved transcript deltas.
+            telephony_bytes = self._audio_converter.convert_output(event.data)
+            self._received_audio_bytes += len(telephony_bytes)
+            result.agent_audio_chunks.append((telephony_bytes, item_id))
 
             # Track for transcript distribution
             if item_id:
@@ -438,14 +532,7 @@ class DiscreteTimeGeminiAdapter(DiscreteTimeAdapter):
                     self._utterance_transcripts[item_id] = UtteranceTranscript(
                         item_id=item_id
                     )
-                estimated_telephony_bytes = int(
-                    len(event.data)
-                    * self.audio_format.bytes_per_second
-                    / GEMINI_OUTPUT_BYTES_PER_SECOND
-                )
-                self._utterance_transcripts[item_id].add_audio(
-                    estimated_telephony_bytes
-                )
+                self._utterance_transcripts[item_id].add_audio(len(telephony_bytes))
 
         elif isinstance(event, GeminiTextDeltaEvent):
             item_id = event.item_id or self._current_item_id
@@ -455,6 +542,16 @@ class DiscreteTimeGeminiAdapter(DiscreteTimeAdapter):
                         item_id=item_id
                     )
                 self._utterance_transcripts[item_id].add_transcript(event.text)
+            if (
+                event.text
+                and not (
+                    result.skip_item_id is not None and item_id == result.skip_item_id
+                )
+                and (self._is_continuous_audio() or self._received_audio_bytes == 0)
+            ):
+                self._live_transcript_deltas.append(
+                    (self._received_audio_bytes, event.text)
+                )
 
         elif isinstance(event, GeminiInterruptionEvent):
             logger.debug("Interruption detected from Gemini")
@@ -471,6 +568,10 @@ class DiscreteTimeGeminiAdapter(DiscreteTimeAdapter):
 
             # Reset audio converter state after interruption
             self._audio_converter.reset()
+
+        elif isinstance(event, GeminiSpeechStartedEvent):
+            logger.debug("User speech started detected from Gemini")
+            result.vad_events.append("speech_started")
 
         elif isinstance(event, GeminiFunctionCallDoneEvent):
             original_gemini_id = event.call_id or ""
