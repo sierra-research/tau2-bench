@@ -1,0 +1,38 @@
+{
+  "model_name": "iris8-finance-27b",
+  "model_organization": "iris8",
+  "submitting_organization": "iris8",
+  "submission_date": "2026-12-16",
+  "submission_type": "custom",
+  "modality": "text",
+  "contact_info": {
+    "email": "chaitanya@iris8.ai",
+    "name": "Chaitanya Bankanhal"
+  },
+  "results": {
+    "banking_knowledge": {
+      "pass_1": 42.78350515463917,
+      "pass_2": 31.099656357388312,
+      "pass_3": 25.51546391752577,
+      "pass_4": 21.649484536082475,
+      "cost": null,
+      "retrieval_config": "alltools"
+    }
+  },
+  "is_new": true,
+  "trajectories_available": true,
+  "trajectory_files": {
+    "banking_knowledge": "banking_knowledge_results.json"
+  },
+  "methodology": {
+    "evaluation_date": "2026-12-15",
+    "tau2_bench_version": "1.0.1",
+    "user_simulator": "gpt-5.2",
+  "notes": "We evaluated iris8-finance-27b, trained with GRPO using a QLoRA adapter. This is a custom submission because training used 1,487 synthetic banking_knowledge tasks built with the benchmark's tools and knowledge base. We found no shared task IDs or identical gold action sets between the training set and the 97 evaluation tasks. We ran all 97 tasks from the v1.0.1 base split with four trials per task, seed 300, and the default prompts and tools. We served the agent with vLLM using FP8 weights and KV cache, a 262,144-token context window, thinking enabled, temperature 1.0, top_p 0.95, and top_k 20. The user simulator was gpt-5.2 via OpenRouter with low reasoning effort on the Flex tier. Retrieval used alltools with text-embedding-3-large via OpenRouter. We added a timeout, retry backoff, and default-tier fallback for Flex API calls. The run completed without a Flex retry or fallback. We omit agent cost because the model was self-hosted.",
+    "verification": {
+      "modified_prompts": false,
+      "omitted_questions": false
+    }
+  },
+  "reasoning_effort": "enabled"
+}
