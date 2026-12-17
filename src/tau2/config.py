@@ -196,6 +196,14 @@ DEFAULT_GEMINI_LOCATION = "us-central1"  # fixed
 DEFAULT_GEMINI_INPUT_SAMPLE_RATE = 8000  # fixed, API-defined
 DEFAULT_GEMINI_OUTPUT_SAMPLE_RATE = 24000  # fixed, API-defined
 DEFAULT_GEMINI_TRANSCRIPTION_LANGUAGE_CODES = ["en-US"]  # overridable
+# Gemini models served only by the Live Interactions API
+# (/v1beta/interactions/live); see resolve_gemini_live_protocol.
+DEFAULT_GEMINI_LIVE_INTERACTIONS_MODELS = ("gemini-live-1", "gemini-live-duplex-1")
+# Peak PCM16 amplitude above which delivered Gemini audio counts as speech.
+# Continuous-audio models can emit low-level idle noise (typically peak < 200)
+# between utterances, whereas speech peaks above ~2000; 500 (~-36 dBFS)
+# filters idle noise without clipping quiet speech.
+DEFAULT_GEMINI_SPEECH_PEAK_THRESHOLD = 500  # overridable
 
 # =============================================================================
 # XAI PROVIDER (overridable model/voice, fixed API constants)

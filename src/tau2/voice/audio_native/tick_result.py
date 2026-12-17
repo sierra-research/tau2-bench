@@ -198,16 +198,30 @@ class TickResult(BaseModel):
     # RAW AUDIO PROPERTIES (unpadded - use for speech detection)
     # =========================================================================
 
+    def _has_non_silent_agent_audio(self) -> bool:
+        """True if agent_audio_chunks contains at least one non-silent audio byte."""
+        if self.contains_speech is False or not self.agent_audio_chunks:
+            return False
+        silence_bytes = (
+            b"\x7f\xff"
+            if self.silence_byte == TELEPHONY_ULAW_SILENCE
+            else self.silence_byte
+        )
+        return any(
+            bool(data.strip(silence_bytes)) if silence_bytes else bool(data)
+            for data, _ in self.agent_audio_chunks
+        )
+
     @property
     def has_provider_activity(self) -> bool:
-        """True if any non-timeout events were received this tick.
+        """True if any non-timeout events were received or non-silent audio played.
 
         Use this to detect provider stalls - if has_provider_activity is False
         for multiple consecutive ticks, the provider may be unresponsive.
 
-        This works across all providers by checking for events with type != "timeout".
-        Timeout events are synthetic events indicating no API events arrived during
-        the tick's collection window.
+        This works across all providers by checking for events with type != "timeout",
+        and also treats emitting non-silent agent audio chunks (such as buffered
+        playback after a faster-than-realtime server burst) as active output.
         """
         for event in self.events:
             # Check both 'type' and 'event_type' for cross-provider compatibility
@@ -217,7 +231,7 @@ class TickResult(BaseModel):
             )
             if event_type and event_type != "timeout":
                 return True
-        return False
+        return self._has_non_silent_agent_audio()
 
     @property
     def item_ids(self) -> List[str]:

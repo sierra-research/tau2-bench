@@ -15,6 +15,7 @@ for adapter-specific tests.
 """
 
 import base64
+from types import SimpleNamespace
 from typing import List, Optional
 from unittest.mock import MagicMock, patch
 
@@ -691,6 +692,115 @@ class TestConfiguration:
         )
 
         assert agent.send_audio_instant is False
+
+
+# =============================================================================
+# Provider Inactivity / Stall Detection Tests
+# =============================================================================
+
+
+def _tick(n: int, agent_audio: bytes = b"", vad_events=(), **kwargs) -> TickResult:
+    return TickResult(
+        tick_number=n,
+        audio_sent_bytes=1600,
+        audio_sent_duration_ms=200.0,
+        agent_audio_chunks=[(agent_audio, "item_1")] if agent_audio else [],
+        vad_events=list(vad_events),
+        bytes_per_tick=kwargs.pop("bytes_per_tick", 1600),
+        **kwargs,
+    )
+
+
+SILENT_USER = UserMessage(role="user", content=None, contains_speech=False)
+SPEAKING_USER = UserMessage(role="user", content="talking", contains_speech=True)
+
+
+class TestProviderInactivityDetection:
+    """The 40s stall warning must ignore buffered playback and user turns."""
+
+    @pytest.mark.parametrize(
+        "tick, expected",
+        [
+            (_tick(1, b"\x10\x20" * 800), True),
+            (_tick(1, b"\x7f" * 1600), False),  # mu-law silence
+            (_tick(1, b"\xff" * 1600), False),  # mu-law silence
+            (
+                _tick(
+                    1, b"\x00\x00" * 800, bytes_per_tick=3200, silence_byte=b"\x00\x00"
+                ),
+                False,
+            ),
+            (_tick(1, b"\x10\x20" * 800, contains_speech=False), False),
+        ],
+    )
+    def test_has_provider_activity_ignores_silent_audio(self, tick, expected):
+        assert tick.has_provider_activity is expected
+
+    @staticmethod
+    def _stall_warnings_per_tick(mock_tools, domain_policy, ticks, user_chunks):
+        """Feeds scripted ticks to a 200ms/40s agent; returns warnings seen so far."""
+        from tau2.agent.discrete_time_audio_native_agent import logger as agent_logger
+
+        adapter = MagicMock()
+        adapter.is_connected = False
+        adapter.connect.side_effect = lambda *a, **k: setattr(
+            adapter, "is_connected", True
+        )
+        adapter.run_tick.side_effect = ticks
+        agent = DiscreteTimeAudioNativeAgent(
+            tools=mock_tools,
+            domain_policy=domain_policy,
+            tick_duration_ms=200,
+            max_inactive_seconds=40.0,
+            adapter=adapter,
+        )
+        warnings: List[str] = []
+        sink_id = agent_logger.add(lambda m: warnings.append(str(m)), level="WARNING")
+        try:
+            state = agent.get_init_state()
+            counts = []
+            for chunk in user_chunks:
+                _, state = agent.get_next_chunk(state, chunk)
+                counts.append(len(warnings))
+        finally:
+            agent_logger.remove(sink_id)
+        return counts, warnings
+
+    def test_buffered_playback_is_not_a_stall(
+        self, mock_tools: List[Tool], domain_policy: str
+    ):
+        # 5 ticks with events, 220 ticks (44s) playing buffered audio with no
+        # events, then 200 ticks (40s) of true dead air.
+        burst = [
+            _tick(i, b"\x10" * 1600, events=[SimpleNamespace(type="audio.delta")])
+            for i in range(5)
+        ]
+        ticks = (
+            burst
+            + [_tick(i, b"\x10" * 1600) for i in range(220)]
+            + [_tick(i) for i in range(200)]
+        )
+        counts, warnings = self._stall_warnings_per_tick(
+            mock_tools, domain_policy, ticks, [SILENT_USER] * len(ticks)
+        )
+        assert counts[-2] == 0 and counts[-1] == 1
+        assert "40.0s (200 consecutive ticks)" in warnings[0]
+
+    @pytest.mark.parametrize("vad_event", ["speech_started", "interrupted"])
+    def test_user_speech_after_vad_signal_is_not_a_stall(
+        self, mock_tools: List[Tool], domain_policy: str, vad_event: str
+    ):
+        # The provider signals the user turn, the user speaks for 44s with no
+        # provider events, then 40s of post-speech silence with no reply.
+        ticks = [
+            _tick(0, vad_events=[vad_event], events=[SimpleNamespace(type=vad_event)])
+        ] + [_tick(i) for i in range(420)]
+        users = [SPEAKING_USER] * 221 + [SILENT_USER] * 200
+        counts, warnings = self._stall_warnings_per_tick(
+            mock_tools, domain_policy, ticks, users
+        )
+        assert counts[-2] == 0 and counts[-1] == 1
+        assert "40.0s (200 consecutive ticks)" in warnings[0]
 
 
 if __name__ == "__main__":
