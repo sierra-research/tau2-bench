@@ -1,0 +1,80 @@
+{
+  "model_name": "DeepSeek + Yujia (Xiaoyuan AGI System)",
+  "model_organization": "Xiaoyuan AGI",
+  "submitting_organization": "Independent Researcher",
+  "submission_date": "2026-12-17",
+  "submission_type": "custom",
+  "modality": "text",
+  "contact_info": {
+    "email": "1292215273@qq.com",
+    "name": "丛云天 (Yuntian Cong)",
+    "github": "xiaoyuanagi"
+  },
+  "results": {
+    "retail": {
+      "pass_1": 87.28070175438597,
+      "pass_2": 79.67836257309942,
+      "pass_3": 74.12280701754386,
+      "pass_4": 70.17543859649122,
+      "cost": null
+    },
+    "airline": {
+      "pass_1": 82.5,
+      "pass_2": 75.66666666666667,
+      "pass_3": 70.5,
+      "pass_4": 66.0,
+      "cost": null
+    },
+    "telecom": {
+      "pass_1": 88.37719298245614,
+      "pass_2": 79.09356725146198,
+      "pass_3": 71.71052631578947,
+      "pass_4": 65.78947368421053,
+      "cost": null
+    },
+    "banking_knowledge": {
+      "pass_1": 18.298969072164947,
+      "pass_2": 9.106529209621991,
+      "pass_3": 5.412371134020619,
+      "pass_4": 3.0927835051546393,
+      "cost": null,
+      "retrieval_config": "bm25"
+    }
+  },
+  "is_new": true,
+  "trajectories_available": true,
+  "trajectory_files": {
+    "airline": "lk2_airline_results.json",
+    "banking_knowledge": "lk2_banking_knowledge_results.json",
+    "retail": "lk2_retail_results.json",
+    "telecom": "lk2_telecom_results.json"
+  },
+  "references": [
+    {
+      "type": "huggingface",
+      "url": "https://huggingface.co/yuntian-cong/xiaoyuan-agi",
+      "title": "Xiaoyuan AGI System Card (Version 1217)"
+    },
+    {
+      "type": "huggingface",
+      "url": "https://huggingface.co/datasets/yuntian-cong/xiaoyuan-agi-zero-judge-benchmarks/tree/main/tau2_zjapi_20261216",
+      "title": "tau2-bench v1.0.1 submission package and trajectories"
+    },
+    {
+      "type": "other",
+      "url": "https://loveseeker--xiaoyuan-agi-endpoint-fastapi-app.us-east.modal.run",
+      "title": "Xiaoyuan AGI 1217 OpenAI-compatible endpoint"
+    }
+  ],
+  "methodology": {
+    "evaluation_date": "2026-12-17",
+    "tau2_bench_version": "1.0.1",
+    "user_simulator": "openai/deepseek-v4.1-flash",
+    "notes": "Marked custom because the user simulator (deepseek-v4.1-flash) and the retail NL_ASSERTION judge (deepseek-v4.1-flash) differ from the default leaderboard evaluator; the standard tau2-bench v1.0.1 scaffold, tasks, prompts, tools and grading criteria were not modified. Agent and user simulator both used deepseek-v4.1-flash (temperature 0, max_tokens 8192, 4 trials). Transport: 199/200 airline episodes via api.lk888.ai; 1 airline episode and all retail/telecom/banking_knowledge episodes via zjapi.ai through a transparent local retry proxy (forced streaming reassembly, seed removed, reasoning_effort=none, up to 10 retries; transport only). banking_knowledge uses retrieval_config=bm25. API keys are redacted in released trajectories. Author: 丛云天 (Yuntian Cong), Independent Researcher, Henan, China; 1292215273@qq.com; phone/WeChat +86 13837924780; ORCID 0009-0007-8507-0890.",
+    "verification": {
+      "modified_prompts": false,
+      "omitted_questions": false
+    }
+  },
+  "reasoning_effort": "none"
+}
