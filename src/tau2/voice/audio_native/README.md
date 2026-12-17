@@ -46,6 +46,15 @@ Each provider has:
 
 The base class handles: TickResult creation, audio buffering/capping, proportional transcript distribution, barge-in buffer clearing, tool result queuing, tick timing enforcement, and cumulative state tracking.
 
+## Transcript item boundaries
+
+Agent, caller and scoring views preserve text ownership when an item
+contributes audio with no new text. This includes shared ticks and adjacent
+single-item ticks carrying explicit playback metadata. Existing spaces
+are kept. A change of text owner inserts a single separator only when
+neither fragment supplies whitespace. Older frames without evidence
+use the original fallback.
+
 ## Avartha
 
 Call a hosted Avartha agent over Pipecat SmallWebRTC (requires the `live`

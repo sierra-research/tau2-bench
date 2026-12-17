@@ -13,7 +13,7 @@ from typing import Any, List, Optional, Tuple
 from pydantic import BaseModel, ConfigDict, Field
 
 from tau2.config import DEFAULT_TELEPHONY_RATE, TELEPHONY_ULAW_SILENCE
-from tau2.data_model.message import ToolCall
+from tau2.data_model.message import ToolCall, join_item_text
 from tau2.data_model.transcript import LiveTranscriptTick
 from tau2.data_model.usage import UsageRecord
 from tau2.voice.utils.transcript_utils import get_proportional_text
@@ -148,6 +148,11 @@ class TickResult(BaseModel):
     proportional_transcript: str = Field(
         default="",
         description="Transcript text proportional to audio played this tick",
+    )
+    transcript_parts: dict[str, str] | None = Field(
+        default=None,
+        exclude_if=lambda parts: not parts,
+        description="Per-item fragments for a frame shared by multiple audio items",
     )
 
     # --- Interruption tracking ---
@@ -472,6 +477,8 @@ def get_proportional_transcript(
     agent_audio_chunks: List[Tuple[bytes, Optional[str]]],
     utterance_transcripts: dict[str, UtteranceTranscript],
     item_id_map: Optional[dict[str, str]] = None,
+    *,
+    parts: Optional[dict[str, str]] = None,
 ) -> str:
     """Compute proportional transcript for the audio chunks played this tick.
 
@@ -482,6 +489,7 @@ def get_proportional_transcript(
         item_id_map: Optional mapping from the ID carried on audio chunks to
             the ID used as key in *utterance_transcripts*.  Nova needs this
             because it sends text and audio under different content IDs.
+        parts: If supplied, retain the split in a mixed frame for later merges.
     """
     if not agent_audio_chunks:
         return ""
@@ -497,7 +505,9 @@ def get_proportional_transcript(
         if lookup_id in utterance_transcripts:
             ut = utterance_transcripts[lookup_id]
             text = ut.get_transcript_for_audio(audio_bytes)
+            if parts is not None:
+                parts[item_id] = text
             if text:
                 transcript_parts.append(text)
 
-    return " ".join(transcript_parts)
+    return join_item_text(transcript_parts)

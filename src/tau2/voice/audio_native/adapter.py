@@ -276,10 +276,13 @@ class DiscreteTimeAdapter(ABC):
         self._buffered_agent_audio = buffer_excess_audio(result, self.bytes_per_tick)
 
         # 8. Compute proportional transcript
+        if len(result.agent_audio_chunks) > 1 and len(result.item_ids) > 1:
+            result.transcript_parts = {}
         result.proportional_transcript = get_proportional_transcript(
             result.agent_audio_chunks,
             self._utterance_transcripts,
             item_id_map=self._item_id_map,
+            parts=result.transcript_parts,
         )
 
         # 9. Update skip state for next tick
