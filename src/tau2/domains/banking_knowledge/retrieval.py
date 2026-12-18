@@ -94,7 +94,7 @@ def load_component(component_name: str) -> str:
     component_path = COMPONENTS_DIR / f"{component_name}.md"
     if not component_path.exists():
         raise FileNotFoundError(f"Component not found: {component_path}")
-    return component_path.read_text()
+    return component_path.read_text(encoding="utf-8")
 
 
 def load_prompt_template(
@@ -110,7 +110,7 @@ def load_prompt_template(
     if not template_path.exists():
         raise FileNotFoundError(f"Prompt template not found: {template_path}")
 
-    content = template_path.read_text()
+    content = template_path.read_text(encoding="utf-8")
 
     component_pattern = re.compile(r"\{\{component:(\w+)\}\}")
 

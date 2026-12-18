@@ -108,7 +108,7 @@ def localize_knowledge_entities(
     directory = data_root / "tau2/domains/banking_knowledge/documents"
     documents = {}
     for path in sorted(directory.glob("*.json")):
-        doc = Document.model_validate(json.loads(path.read_text()))
+        doc = Document.model_validate(json.loads(path.read_text(encoding="utf-8")))
         documents[doc.id] = doc
     translations: dict[str, set[str]] = defaultdict(set)
     for entry in artifact.entries:
