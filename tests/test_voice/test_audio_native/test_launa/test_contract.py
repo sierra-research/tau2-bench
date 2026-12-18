@@ -23,6 +23,7 @@ from tau2.voice.audio_native.openai.events import (
     AudioTranscriptDeltaEvent,
     AudioTranscriptDoneEvent,
     FunctionCallArgumentsDoneEvent,
+    OutputItemDoneEvent,
     ResponseCancelledEvent,
     SpeechStartedEvent,
 )
@@ -322,6 +323,73 @@ class TestProviderAudioReceive(LaunaTestCase):
                 self.assertNotIn("intervening", ticks[1].item_ids)
                 self.assertEqual(ticks[2].agent_audio_bytes, 0)
                 self.assertEqual(ticks[3].item_ids, ["replacement"])
+
+    async def test_final_transcript_can_follow_interruption_without_response_status(
+        self,
+    ):
+        # The hosted service supplies final text but may not send an OpenAI
+        # response status. Only 75 of 200 ms have actually played here.
+        done = AudioTranscriptDoneEvent(
+            type="response.output_audio_transcript.done",
+            item_id="old",
+            transcript="ABCDEFGH",
+        )
+        speech = SpeechStartedEvent(
+            type="input_audio_buffer.speech_started", item_id="u", audio_start_ms=75
+        )
+        cancel = ResponseCancelledEvent(type="response.cancelled")
+        for cut, later, shown, corrections in (
+            ([done, speech, cancel], [], "ABC", []),
+            ([speech, done, cancel], [], "ABC", []),
+            ([speech, cancel], [done, done], "", [{"old": "ABC"}]),
+            ([cancel], [done], "", [{"old": "AB"}]),
+        ):
+            with self.subTest(cut=[e.type for e in cut]):
+                _, ticks = await self.run_event_ticks(
+                    [[self.audio("old")], cut, later, []]
+                )
+                kept = 200 if speech in cut else 0
+                self.assertEqual(
+                    [t.agent_audio_bytes for t in ticks], [400, kept, 0, 0]
+                )
+                self.assertEqual(
+                    [t.proportional_transcript for t in ticks], ["", shown, "", ""]
+                )
+                self.assertEqual(
+                    [t.transcript_revisions for t in ticks if t.transcript_revisions],
+                    corrections,
+                )
+
+    async def test_final_text_cannot_revise_unplayed_or_incomplete_items(self):
+        done = AudioTranscriptDoneEvent(
+            type="response.output_audio_transcript.done",
+            item_id="old",
+            transcript="ABCD",
+        )
+        cancel = ResponseCancelledEvent(type="response.cancelled")
+        incomplete = OutputItemDoneEvent(
+            type="response.output_item.done",
+            item_id="old",
+            item={"status": "incomplete"},
+        )
+        for events in (
+            [[self.audio("old"), cancel], [done]],
+            [[self.audio("old")], [cancel, incomplete, done]],
+        ):
+            with self.subTest(played=len(events[0]) == 1):
+                _, ticks = await self.run_event_ticks(events)
+                self.assertFalse(any(t.proportional_transcript for t in ticks))
+                self.assertFalse(any(t.transcript_revisions for t in ticks))
+
+    async def test_final_text_does_not_close_audio(self):
+        done = AudioTranscriptDoneEvent(
+            type="response.output_audio_transcript.done", item_id="a", transcript="ABCD"
+        )
+        _, ticks = await self.run_event_ticks([[done], [self.audio("a")], [], [], []])
+        self.assertEqual([t.agent_audio_bytes for t in ticks], [0, 400, 400, 400, 400])
+        self.assertEqual(
+            [t.proportional_transcript for t in ticks], ["", "A", "B", "C", "D"]
+        )
 
     async def test_cancel_after_closed_audio_keeps_only_the_timed_prefix(self):
         # At 24 kHz, 1,680 PCM samples provide 70 ms of audio across 50 ms ticks.

@@ -84,6 +84,9 @@ class _RealtimeTranscript(UtteranceTranscript):
     item_status: str | None = None
     response_status: str | None = None
     audio_ended: bool = False
+    # Providers with authoritative final text need no OpenAI status event.
+    # Final text does not imply that the audio stream itself has closed.
+    final_transcript: bool = False
 
     def finish_item(self, status: str | None) -> None:
         """Latch an item's first terminal status before its response closes."""
@@ -99,7 +102,9 @@ class _RealtimeTranscript(UtteranceTranscript):
         """Item status governs that item. The parent is only a fallback."""
         if self.item_status is not None:
             return self.item_status == "completed"
-        return self.response_status == "completed"
+        if self.response_status is not None:
+            return self.response_status == "completed"
+        return self.final_transcript and self.audio_bytes_received > 0
 
     def mark_cut(self, kept: int) -> None:
         """Seal only the pairs already observed at the interruption event.
@@ -234,6 +239,9 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
         self._interrupt_response = True
         self._response_by_item: dict[str, str] = {}
         self._stopped_responses: set[str] = set()
+        # A local cut may still need late media to estimate played text.
+        # A terminal response, in contrast, cannot produce any more media.
+        self._closed_responses: set[str] = set()
         self._truncated_items: set[str] = set()
         # Per tick, keep item cursors and untimed cancellations in arrival order.
         self._pending_cuts: dict[str, int] = {}
@@ -309,6 +317,7 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
         self._current_item_id = None
         self._response_by_item.clear()
         self._stopped_responses.clear()
+        self._closed_responses.clear()
         self._truncated_items.clear()
         self._seen_input_items.clear()
         self._pending_cuts.clear()
@@ -406,6 +415,8 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
             if item_id := getattr(event, "item_id", None):
                 updated.add(item_id)
             if isinstance(event, ResponseDoneEvent) and event.response_id:
+                if event.status in ("completed", "cancelled", "failed", "incomplete"):
+                    self._closed_responses.add(event.response_id)
                 # An explicit item outcome applies only to that item. Process
                 # it before closing the response, even in a single batch.
                 for key, owner in self._response_by_item.items():
@@ -544,17 +555,22 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
                 return
             item_id = event.item_id
             response_id = event.response_id
-            if item_id:
-                existing = self._utterance_transcripts.get(item_id)
-                if isinstance(existing, _RealtimeTranscript) and existing.item_status:
-                    # A late packet cannot extend an already closed item.
-                    if decoded:
-                        result.truncated_audio_bytes += len(decoded)
-                    return
-                if response_id:
-                    self._response_by_item[item_id] = response_id
-                else:
-                    response_id = self._response_by_item.get(item_id)
+            existing = self._utterance_transcripts.get(item_id) if item_id else None
+            if item_id and not response_id:
+                response_id = self._response_by_item.get(item_id)
+            if response_id in self._closed_responses or (
+                isinstance(existing, _RealtimeTranscript)
+                and (
+                    existing.item_status is not None
+                    or existing.response_status is not None
+                )
+            ):
+                # Preserve queued audio but never extend a closed stream.
+                if decoded:
+                    result.truncated_audio_bytes += len(decoded)
+                return
+            if item_id and response_id:
+                self._response_by_item[item_id] = response_id
             stopped = (
                 response_id in self._stopped_responses
                 or item_id in self._truncated_items
@@ -599,6 +615,7 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
                 event.part_type in {"audio", "output_audio"}
                 and event.item_id
                 and event.item_id not in self._truncated_items
+                and event.response_id not in self._closed_responses
                 and event.response_id not in self._stopped_responses
             ):
                 self._current_item_id = event.item_id

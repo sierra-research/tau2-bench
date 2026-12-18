@@ -1542,3 +1542,41 @@ def test_exact_character_boundary_never_rounds_up_twice(played, count):
     )
     assert history_text(as_caller(ticks)[0]) == [text[:count]]
     assert "".join(t.proportional_transcript for t in ticks) == text[:count]
+
+
+@pytest.mark.parametrize("status", ["completed", "incomplete", "failed", "cancelled"])
+@pytest.mark.parametrize("stage", ["same_batch", "queued", "drained"])
+@pytest.mark.parametrize("with_audio", [False, True])
+def test_response_end_seals_an_item_even_without_item_status(status, stage, with_audio):
+    # No output_item.done and no item in the response snapshot.
+    original = FRAME if stage == "drained" else FRAME * 2
+    closed = [audio(original), transcript("AB"), done(status)]
+    late = [transcript("XY")]
+    if with_audio:
+        late.append(audio(b"B" * len(FRAME)))
+    batches = [closed + late] if stage == "same_batch" else [closed, late]
+    ticks, _, _ = play(*batches, [], [])
+    expected = b"" if status == "cancelled" else original
+    assert b"".join(t.agent_audio_data for t in ticks) == expected
+    assert sum(t.truncated_audio_bytes for t in ticks) == (
+        len(original) - len(expected) + (len(FRAME) if with_audio else 0)
+    )
+    assert history_text(as_caller(ticks)[0]) == (["AB"] if expected else [])
+    assert not any(t.transcript_revisions for t in ticks)
+
+
+def test_closed_response_rejects_new_items_but_not_replacement_audio():
+    ticks, _, cuts = play(
+        [done("completed")],
+        [
+            audio(FRAME, item="a2"),
+            transcript("late", item="a2"),
+            audio(b"B" * len(FRAME), "r2", "a3"),
+            transcript("ok", "r2", "a3"),
+        ],
+        [],
+    )
+    assert b"".join(t.agent_audio_data for t in ticks) == b"B" * len(FRAME)
+    assert sum(t.truncated_audio_bytes for t in ticks) == len(FRAME)
+    assert history_text(as_caller(ticks)[0]) == ["ok"]
+    assert not cuts

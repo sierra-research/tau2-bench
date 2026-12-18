@@ -9,6 +9,7 @@ from tau2.environment.tool import Tool
 from tau2.voice.audio_native.audio_converter import StreamingTelephonyConverter
 from tau2.voice.audio_native.openai.discrete_time_adapter import (
     DiscreteTimeOpenAIAdapter,
+    _RealtimeTranscript,
 )
 from tau2.voice.audio_native.openai.events import (
     AudioDeltaEvent,
@@ -17,7 +18,7 @@ from tau2.voice.audio_native.openai.events import (
     ResponseCancelledEvent,
     SpeechStartedEvent,
 )
-from tau2.voice.audio_native.tick_result import TickResult, UtteranceTranscript
+from tau2.voice.audio_native.tick_result import TickResult
 
 from .provider import LaunaRealtimeWSProvider
 
@@ -123,12 +124,14 @@ class DiscreteTimeLaunaAdapter(DiscreteTimeOpenAIAdapter):
         if isinstance(event, AudioTranscriptDoneEvent) and event.item_id:
             transcript = self._utterance_transcripts.setdefault(
                 event.item_id,
-                UtteranceTranscript(item_id=event.item_id),
+                _RealtimeTranscript(item_id=event.item_id),
             )
             # the hosted voice service emits only the final audible transcript, not deltas.
             # Avoid appending it twice if the protocol later adds deltas.
             if not transcript.transcript_received:
                 transcript.add_transcript(event.transcript)
+            if isinstance(transcript, _RealtimeTranscript) and event.transcript:
+                transcript.final_transcript = True
 
         previous_onset = result.interruption_audio_start_ms
         await super()._process_event(result, event)
@@ -143,6 +146,11 @@ class DiscreteTimeLaunaAdapter(DiscreteTimeOpenAIAdapter):
             )
             if self._last_audio_item_id:
                 self._cancelled_audio_items.add(self._last_audio_item_id)
+            # An untimed interruption can leave a partially played item
+            # awaiting its final transcript after its queue has been dropped.
+            self._truncated_items.update(
+                item_id for _, item_id in chunks if item_id is not None
+            )
             buffered_bytes = sum(len(data) for data, _ in self._buffered_agent_audio)
             self._buffered_agent_audio.clear()
             if result.interruption_audio_start_ms is None:
