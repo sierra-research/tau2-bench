@@ -32,10 +32,17 @@ def test_intake_requires_its_own_explicit_binding(language):
     assert all(cell.domain != "intake" for cell in load_frame().cells)
 
 
-def test_intake_voice_run_resolves_and_records_its_binding():
+@pytest.mark.parametrize(
+    "language, scoring_version",
+    [
+        ("ko", "intake-native-ko-seoul-landlines-v3"),
+        ("hi", "intake-native-decimal-digits-v2"),
+    ],
+)
+def test_intake_voice_run_resolves_and_records_its_binding(language, scoring_version):
     config = VoiceRunConfig(
         domain="intake",
-        language="ko",
+        language=language,
         num_tasks=1,
         audio_native_config=AudioNativeConfig(),
     )
@@ -44,6 +51,7 @@ def test_intake_voice_run_resolves_and_records_its_binding():
     info = get_info(config, tasks=tasks)
     assert len(tasks) == len(info.language_tasks) == 1
     assert info.pack_extension == "intake"
+    assert info.elicitation_scoring_version == scoring_version
     assert info.language_artifacts == info.language_tasks[tasks[0].id].artifact_pins
 
 

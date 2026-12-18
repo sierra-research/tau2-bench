@@ -31,8 +31,8 @@ milligram strengths also become digits. A comma between dose digits remains a
 decimal mark. Korean person/property names ignore Hangul-only spacing. Korean
 addresses ignore parentheses around a five-digit postcode, and Portuguese
 addresses equate reviewed state abbreviations with full state names in the
-state slot. Korean mobile and Chinese landline domestic trunk zeros are folded
-only for their published number shapes.
+state slot. Korean mobile, Seoul landline, and Chinese landline domestic trunk
+zeros are folded only for their published number shapes.
 
 - ``PHONE`` — the domestic digit sequence. Published-language country codes,
   ``+``/``00`` dialing markers, grouping, separators, and extensions do not
@@ -187,9 +187,12 @@ def fold_phone(value: str) -> str:
 
 
 def fold_korean_phone(value: str) -> str:
-    """Equate Korean 010 mobiles with +82 10, retaining subscriber digits."""
+    """Equate 010 mobiles and 02 Seoul landlines with their +82 forms."""
     digits = fold_phone(value)
-    if re.fullmatch(r"010\d{8}", digits):
+    # The shorter Seoul form falls below fold_phone's +82 length threshold.
+    if re.fullmatch(r"822\d{7}", digits):
+        return digits[2:]
+    if re.fullmatch(r"010\d{8}|02\d{7,8}", digits):
         return digits[1:]
     return digits
 
