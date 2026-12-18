@@ -33,7 +33,7 @@ const NO_CACHE = { cache: 'no-cache' }
 
 // Display names for voice providers whose voice_config.provider is a tau2 adapter id
 // (it stays the id, since reproduce-submission passes it to --audio-native-provider).
-const VOICE_PROVIDER_NAMES = { atoms: 'smallest' }
+const VOICE_PROVIDER_NAMES = { atoms: 'smallest', alice: 'Project Alicization' }
 const CORE_DOMAINS = [
   { key: 'overall', label: '📊 Overall' },
   { key: 'retail', label: '🛍️ Retail' },

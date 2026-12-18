@@ -1,0 +1,156 @@
+{
+  "model_name": "A.L.I.C.E.",
+  "model_organization": "Project Alicization",
+  "submitting_organization": "Project Alicization",
+  "submission_date": "2026-12-11",
+  "submission_type": "standard",
+  "modality": "voice",
+  "contact_info": {
+    "email": "kkcc.xxj@gmail.com",
+    "name": "Project Alicization",
+    "github": "kkcc-1"
+  },
+  "results": {
+    "retail": {
+      "pass_1": 75.43859649122807
+    },
+    "airline": {
+      "pass_1": 88.0
+    },
+    "telecom": {
+      "pass_1": 86.8421052631579
+    }
+  },
+  "is_new": true,
+  "trajectories_available": false,
+  "trajectory_files": {
+    "airline": "en-airline",
+    "retail": "en-retail",
+    "telecom": "en-telecom"
+  },
+  "references": [
+    {
+      "title": "A.L.I.C.E. audio-native adapter",
+      "url": "https://github.com/sierra-research/tau2-bench/tree/main/src/tau2/voice/audio_native/alice",
+      "type": "github"
+    },
+    {
+      "title": "Trajectories (Hugging Face)",
+      "url": "https://huggingface.co/datasets/kkcc-x/tau-voice-alice-2026-12-11",
+      "type": "huggingface"
+    }
+  ],
+  "methodology": {
+    "evaluation_date": "2026-12-11",
+    "tau2_bench_version": "2.0.0",
+    "user_simulator": "v1.1",
+    "notes": "A.L.I.C.E. (Project Alicization) is a cascaded full-duplex voice agent built on open-weight / source-available speech and turn-taking components and the DeepSeek API: Qwen3-ASR-1.7B (Apache-2.0) with sherpa-onnx Zipformer-EN (Apache-2.0) word-layer assist for ASR, DeepSeek-V4.1-Flash (deepseek-flash, reasoning_effort=max) as the conversational and tool-calling backbone, Silero VAD (MIT) + VoxTurn v1 (CC BY-NC 4.0) + CAM++ (Apache-2.0) + Qwen3.8-27B (Apache-2.0, non-thinking mode) for full-duplex turn-taking and addressee gating, and Fish Audio S2-Pro (Built with Fish Audio, Fish Audio Research License) with a fixed public-domain LJSpeech v1.1 (CC0) reference voice for TTS. All A.L.I.C.E. orchestration code, server stack, and configurations will be fully open-sourced before December 14, 2026. Evaluated on the full voice-v1 English base frame (airline 50, retail 114, telecom 114; 278 tasks, 1 trial per task) at regular speech complexity with seed 300, voice user simulator v1.1 (openai/gpt-5.5, reasoning low, max_steps_seconds 2400), and ElevenLabs eleven_v3 caller voices created with tau2's setup_voices script (not Sierra-managed submission voices). Hallucination review ran on all 278 calls with --review-model claude-opus-4-6 (retries=3) because the default reviewer claude-opus-4-5 was deprecated by Anthropic on November 23, 2026 (scheduled retirement January 22, 2027) and is no longer accessible via our official Anthropic API key; 278/278 completed with 0 remaining hallucinations (7 canonical calls recorded hallucination_retries_used=1; en-airline task 29 and en-retail task 98 each had an earlier hallucination-flagged attempt prior to an infrastructure interruption and were re-run via --auto-resume regardless of outcome).",
+    "verification": {
+      "modified_prompts": false,
+      "omitted_questions": false,
+      "details": "All 278 voice-v1 English base tasks (airline 50, retail 114, telecom 114) have one scored canonical trajectory with unmodified domain policies, tool schemas, user simulator, and evaluators (tau2-bench commit 3c75ed4ba8c87a85daab055a8725c2de4de746f9). Scores and interaction metrics were computed directly from the saved trajectories and checked with tau2 submit validate. No benchmark tasks, policies, rewards, or evaluation data were used for model training or fine-tuning."
+    }
+  },
+  "voice_config": {
+    "provider": "alice",
+    "model": "alice",
+    "tick_duration_seconds": 0.2,
+    "max_steps_seconds": 2400.0,
+    "user_tts_provider": "elevenlabs/eleven_v3",
+    "pipeline": {
+      "asr": "Qwen3-ASR-1.7B",
+      "llm": "DeepSeek-V4.1-Flash (max) + Qwen3.8-27B (turn-taking)",
+      "tts": "Fish Audio S2-Pro (LJSpeech v1.1 CC0)"
+    }
+  },
+  "interaction_metrics": {
+    "version": "1.0",
+    "config": {
+      "tick_duration_sec": 0.2,
+      "no_yield_window_sec": 2.0,
+      "backchannel_yield_window_sec": 1.0,
+      "vocal_tic_yield_window_sec": 1.0,
+      "non_directed_yield_window_sec": 1.0,
+      "vocal_tic_response_window_sec": 2.0,
+      "non_directed_response_window_sec": 2.0
+    },
+    "domains": {
+      "airline": {
+        "response_latency_mean": 3.513089005235602,
+        "yield_latency_mean": 1.0987179487179488,
+        "response_rate": 0.8925233644859814,
+        "yield_rate": 0.5360824742268041,
+        "agent_interruption_rate": 0.6214953271028038,
+        "selectivity_backchannel": 0.9813432835820896,
+        "selectivity_vocal_tic": 0.5487804878048781,
+        "selectivity_non_directed": 0.33333333333333337,
+        "counts": {
+          "n_simulations": 50,
+          "response_total": 428,
+          "yield_total": 291,
+          "backchannel_total": 536,
+          "vocal_tic_total": 82,
+          "non_directed_total": 57,
+          "agent_interrupts_count": 266
+        }
+      },
+      "retail": {
+        "response_latency_mean": 3.0563218390804603,
+        "yield_latency_mean": 1.1294460641399415,
+        "response_rate": 0.8904810644831116,
+        "yield_rate": 0.532608695652174,
+        "agent_interruption_rate": 0.6458546571136131,
+        "selectivity_backchannel": 0.9700889248181084,
+        "selectivity_vocal_tic": 0.5578947368421052,
+        "selectivity_non_directed": 0.3689320388349514,
+        "counts": {
+          "n_simulations": 114,
+          "response_total": 977,
+          "yield_total": 644,
+          "backchannel_total": 1237,
+          "vocal_tic_total": 190,
+          "non_directed_total": 103,
+          "agent_interrupts_count": 631
+        }
+      },
+      "telecom": {
+        "response_latency_mean": 2.280119199659428,
+        "yield_latency_mean": 1.0767624020887727,
+        "response_rate": 0.9603434178250204,
+        "yield_rate": 0.5838414634146342,
+        "agent_interruption_rate": 0.4349959116925593,
+        "selectivity_backchannel": 0.9511041009463722,
+        "selectivity_vocal_tic": 0.40865384615384615,
+        "selectivity_non_directed": 0.30612244897959184,
+        "counts": {
+          "n_simulations": 114,
+          "response_total": 2446,
+          "yield_total": 656,
+          "backchannel_total": 1268,
+          "vocal_tic_total": 416,
+          "non_directed_total": 196,
+          "agent_interrupts_count": 1064
+        }
+      }
+    },
+    "overall": {
+      "response_latency_mean": 2.9498433479918305,
+      "yield_latency_mean": 1.1016421383155544,
+      "response_rate": 0.9144492822647045,
+      "yield_rate": 0.5508442110978707,
+      "agent_interruption_rate": 0.5674486319696587,
+      "selectivity_backchannel": 0.9675121031155234,
+      "selectivity_vocal_tic": 0.5051096902669432,
+      "selectivity_non_directed": 0.3361292737159589,
+      "counts": {
+        "agent_interrupts_count": 1961,
+        "backchannel_total": 3041,
+        "n_simulations": 278,
+        "non_directed_total": 356,
+        "response_total": 3851,
+        "vocal_tic_total": 688,
+        "yield_total": 1591
+      }
+    }
+  }
+}
