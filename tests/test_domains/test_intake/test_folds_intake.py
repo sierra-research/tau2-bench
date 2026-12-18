@@ -373,8 +373,13 @@ def test_portuguese_address_state_slot_equivalence(code: str, name: str):
         (FoldKind.HINDI_MEDICATION, "दस मिलीग्राम", "10 mg"),
         (FoldKind.KOREAN_MEDICATION, "십밀리그램", "10 mg"),
         (FoldKind.CHINESE_MEDICATION, "一百毫克", "100 mg"),
+        (FoldKind.CHINESE_MEDICATION, "两毫克", "2 mg"),
         (FoldKind.PORTUGUESE_MEDICATION, "dez miligramas", "10 mg"),
         (FoldKind.SPANISH_MEDICATION, "diez miligramos", "10 mg"),
+        (FoldKind.SPANISH_MEDICATION, "un miligramo", "1 mg"),
+        (FoldKind.HINDI_MEDICATION, "ढाई सौ मिलीग्राम", "250 mg"),
+        (FoldKind.HINDI_MEDICATION, "डेढ़ सौ मिलीग्राम", "150 mg"),
+        (FoldKind.HINDI_MEDICATION, "छः सौ मिलीग्राम", "600 mg"),
     ],
 )
 def test_medication_strength_number_words_only(
@@ -422,6 +427,44 @@ def test_attested_mandarin_two_hundred_fifty_milligrams_full_medication():
     assert fold_value(
         FoldKind.CHINESE_MEDICATION, "特比萘芬片，两百五十 milligram"
     ) == fold_value(FoldKind.CHINESE_MEDICATION, "特比萘芬片 250 mg")
+
+
+def test_issue_789_medication_number_words_for_published_strengths():
+    # https://github.com/sierra-research/tau2-bench/issues/789
+    # In each row the failing form is the common one for its language.
+    assert fold_value(FoldKind.CHINESE_MEDICATION, "华法林片 两毫克") == (
+        fold_value(FoldKind.CHINESE_MEDICATION, "华法林片 2 mg")
+    )
+    assert fold_value(
+        FoldKind.SPANISH_MEDICATION, "Risperidona un miligramo comprimido"
+    ) == fold_value(FoldKind.SPANISH_MEDICATION, "Risperidona 1 mg comprimido")
+    assert fold_value(
+        FoldKind.HINDI_MEDICATION, "एजिथ्रोमाइसिन ढाई सौ मिलीग्राम टैबलेट"
+    ) == fold_value(FoldKind.HINDI_MEDICATION, "एजिथ्रोमाइसिन 250 mg टैबलेट")
+    # Ranitidine easy_07: डेढ़ सौ is 150 mg; छः सौ is a common spelling
+    # of छह सौ (600 mg).
+    assert fold_value(
+        FoldKind.HINDI_MEDICATION, "Ranitidine डेढ़ सौ मिलीग्राम"
+    ) == fold_value(FoldKind.HINDI_MEDICATION, "Ranitidine 150 mg")
+    assert fold_value(FoldKind.HINDI_MEDICATION, "Drug छः सौ मिलीग्राम") == (
+        fold_value(FoldKind.HINDI_MEDICATION, "Drug 600 mg")
+    )
+    # ढ़ has a precomposed (U+095D) and a decomposed (U+0922 U+093C)
+    # encoding; both spellings of डेढ़ सौ must fold the same.
+    precomposed = "Ranitidine \u0921\u0947\u095d \u0938\u094c मिलीग्राम"
+    decomposed = "Ranitidine \u0921\u0947\u0922\u093c \u0938\u094c मिलीग्राम"
+    assert (
+        fold_value(FoldKind.HINDI_MEDICATION, precomposed)
+        == fold_value(FoldKind.HINDI_MEDICATION, decomposed)
+        == fold_value(FoldKind.HINDI_MEDICATION, "Ranitidine 150 mg")
+    )
+    # The new words only fold directly before a milligram unit.
+    assert fold_value(
+        FoldKind.SPANISH_MEDICATION, "Risperidona un comprimido"
+    ) != fold_value(FoldKind.SPANISH_MEDICATION, "Risperidona 1 comprimido")
+    assert fold_value(FoldKind.CHINESE_MEDICATION, "华法林片 两片") != fold_value(
+        FoldKind.CHINESE_MEDICATION, "华法林片 2片"
+    )
 
 
 def test_fullwidth_decimal_comma_in_milligram_strength():

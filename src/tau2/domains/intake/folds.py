@@ -88,6 +88,9 @@ from enum import Enum
 from functools import partial
 from typing import Optional
 
+# 1.7.0: accept 两/un/ढाई सौ/डेढ़ सौ/छः सौ medication number words;
+#        NFC-normalize strength words before matching (ढ़ has a precomposed
+#        U+095D and a decomposed U+0922 U+093C encoding).
 # 1.6.0: locale-bound Korean/Portuguese orthography, Korean/Chinese dialing,
 #        and medication number-word strengths.
 # 1.5.0: fold written milligram units in every published intake language.
@@ -95,7 +98,7 @@ from typing import Optional
 # 1.3.0: fold decimal digit scripts in seven families and address commas.
 # 1.2.0: require date/time formats and preserve numeric periods in names.
 # 1.1.0: preserve written units; milligram/milligrams no longer fold to mg.
-SCORING_VERSION = "1.6.0"
+SCORING_VERSION = "1.7.0"
 
 NONE_TOKENS = frozenset({"none", "n/a", "null"})
 
@@ -351,8 +354,11 @@ _MEDICATION_STRENGTH_WORDS = {
     "सौ": "100",
     "एक सौ": "100",
     "एक सौ पचास": "150",
+    "डेढ़ सौ": "150",
     "दो सौ पचास": "250",
+    "ढाई सौ": "250",
     "छह सौ": "600",
+    "छः सौ": "600",
     "일": "1",
     "이": "2",
     "사": "4",
@@ -367,6 +373,7 @@ _MEDICATION_STRENGTH_WORDS = {
     "육백": "600",
     "一": "1",
     "二": "2",
+    "两": "2",
     "四": "4",
     "五": "5",
     "十": "10",
@@ -395,6 +402,7 @@ _MEDICATION_STRENGTH_WORDS = {
     "seiscentos": "600",
     "uno": "1",
     "una": "1",
+    "un": "1",
     "dos": "2",
     "cuatro": "4",
     "diez": "10",
@@ -413,12 +421,12 @@ _STRENGTH_UNIT = (
 _STRENGTH_WORDS_BY_LANGUAGE = {
     "en": "one|two|four|five|ten|thirty|fifty|eighty|one hundred|"
     "one hundred fifty|two hundred fifty|six hundred",
-    "hi": "एक|दो|चार|पाँच|पांच|दस|तीस|पचास|अस्सी|सौ|एक सौ|एक सौ पचास|दो सौ पचास|छह सौ",
+    "hi": "एक|दो|चार|पाँच|पांच|दस|तीस|पचास|अस्सी|सौ|एक सौ|एक सौ पचास|डेढ़ सौ|दो सौ पचास|ढाई सौ|छह सौ|छः सौ",
     "ko": "일|이|사|오|십|삼십|오십|팔십|백|백오십|이백오십|육백",
-    "zh": "一|二|四|五|十|三十|五十|八十|百|一百|一百五十|二百五十|两百五十|六百",
+    "zh": "一|二|两|四|五|十|三十|五十|八十|百|一百|一百五十|二百五十|两百五十|六百",
     "pt": "um|uma|dois|duas|quatro|cinco|dez|trinta|cinquenta|oitenta|"
     "cem|cento e cinquenta|duzentos e cinquenta|seiscentos",
-    "es": "uno|una|dos|cuatro|cinco|diez|treinta|cincuenta|ochenta|"
+    "es": "uno|una|un|dos|cuatro|cinco|diez|treinta|cincuenta|ochenta|"
     "cien|ciento cincuenta|doscientos cincuenta|seiscientos",
 }
 _STRENGTH_WORD_PATTERNS = {
@@ -437,11 +445,19 @@ _STRENGTH_WORD_PATTERNS = {
 
 
 def _fold_medication_strength_words(value: str, language: str | None) -> str:
-    """Turn published-language written milligram strengths into their digits."""
+    """Turn published-language written milligram strengths into their digits.
+
+    The value is NFC-normalized first: ढ़ (in डेढ़) has a precomposed
+    (U+095D) and a decomposed (U+0922 U+093C) encoding, and the patterns
+    below are written in the NFC form, so the decomposed spelling must be
+    composed before matching.
+    """
     if language is None:
         return value
+    normalized = unicodedata.normalize("NFC", value)
     return _STRENGTH_WORD_PATTERNS[language].sub(
-        lambda match: _MEDICATION_STRENGTH_WORDS[match.group().casefold()], value
+        lambda match: _MEDICATION_STRENGTH_WORDS[match.group().casefold()],
+        normalized,
     )
 
 
