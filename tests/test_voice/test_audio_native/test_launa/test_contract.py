@@ -247,6 +247,47 @@ class TestProviderAudioReceive(LaunaTestCase):
                     )
                 self.assertEqual(adapter._buffered_agent_audio, [])
 
+    async def test_speech_after_cancel_cuts_only_the_new_audio(self):
+        cancel = ResponseCancelledEvent(type="response.cancelled")
+        text = AudioTranscriptDoneEvent(
+            type="response.output_audio_transcript.done",
+            item_id="new",
+            transcript="ABCDEFGH",
+        )
+        for onset, expected in ((50, ""), (75, "A")):
+            with self.subTest(onset=onset):
+                speech = SpeechStartedEvent(
+                    type="input_audio_buffer.speech_started",
+                    item_id="u",
+                    audio_start_ms=onset,
+                )
+                adapter, ticks = await self.run_event_ticks(
+                    [
+                        [self.audio("old")],
+                        [cancel, self.audio("new"), text, speech],
+                        [self.audio("new")],
+                        [self.audio("replacement"), speech],
+                    ]
+                )
+                self.assertEqual(ticks[1].agent_audio_bytes, (onset - 50) * 8)
+                self.assertEqual(ticks[1].interruption_audio_start_ms, onset)
+                self.assertEqual(ticks[1].proportional_transcript, expected)
+                self.assertIn("new", adapter._cancelled_audio_items)
+                self.assertEqual(ticks[2].agent_audio_bytes, 0)
+                self.assertEqual(ticks[2].proportional_transcript, "")
+                # Replaying the same input event must not cut another reply.
+                self.assertEqual(ticks[3].item_ids, ["replacement"])
+
+    async def test_cancel_without_speech_has_no_onset(self):
+        cancel = ResponseCancelledEvent(type="response.cancelled")
+        _, ticks = await self.run_event_ticks(
+            [[self.audio("old")], [cancel, cancel, self.audio("new")]]
+        )
+        self.assertIsNone(ticks[1].interruption_audio_start_ms)
+        self.assertEqual(ticks[1].vad_events, ["interrupted"])
+        self.assertEqual(ticks[1].truncated_audio_bytes, 150 * 8)
+        self.assertEqual(ticks[1].item_ids, ["new"])
+
     async def test_cancel_remembers_item_even_when_playback_buffer_is_empty(self):
         _, ticks = await self.run_event_ticks(
             [
