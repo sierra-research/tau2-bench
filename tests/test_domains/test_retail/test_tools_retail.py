@@ -368,6 +368,76 @@ def test_modify_pending_order_items(
 
 
 @pytest.fixture
+def two_product_environment(retail_db: RetailDB) -> Environment:
+    """A pending order holding items of two different products."""
+    retail_db.products["1111111111"] = Product(
+        product_id="1111111111",
+        name="Water Bottle",
+        variants={
+            "2000000001": Variant(
+                item_id="2000000001",
+                price=50.0,
+                available=True,
+                options={"capacity": "1000ml", "color": "blue"},
+            ),
+            "2000000002": Variant(
+                item_id="2000000002",
+                price=60.0,
+                available=True,
+                options={"capacity": "750ml", "color": "black"},
+            ),
+        },
+    )
+    order = retail_db.orders["#W0000000"]
+    order.items.append(
+        OrderItem(
+            name="Water Bottle",
+            product_id="1111111111",
+            item_id="2000000001",
+            price=50.0,
+            options={"capacity": "1000ml", "color": "blue"},
+        )
+    )
+    order.payment_history[0].amount = 79.99
+    return get_environment(retail_db)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_modify_pending_order_items_uses_each_items_own_variant(
+    two_product_environment: Environment, reverse: bool
+):
+    """Each modified item takes the price and options of its own new variant,
+    regardless of the order in which the items are listed."""
+    item_ids = ["1008292230", "2000000001"]
+    new_item_ids = ["1008292231", "2000000002"]
+    if reverse:
+        item_ids.reverse()
+        new_item_ids.reverse()
+    response = two_product_environment.get_response(
+        ToolCall(
+            id="12",
+            name="modify_pending_order_items",
+            arguments={
+                "order_id": "#W0000000",
+                "item_ids": item_ids,
+                "new_item_ids": new_item_ids,
+                "payment_method_id": "credit_card_0000000",
+            },
+        )
+    )
+    assert not response.error, response.content
+    order = two_product_environment.tools.get_order_details("#W0000000")
+    items = {item.item_id: item for item in order.items}
+    assert set(items) == {"1008292231", "2000000002"}
+    assert items["1008292231"].price == 29.99
+    assert items["1008292231"].options == {"size": "L", "color": "blue"}
+    assert items["2000000002"].price == 60.0
+    assert items["2000000002"].options == {"capacity": "750ml", "color": "black"}
+    # Only the water bottle changed price (+10.00): payment records the difference.
+    assert order.payment_history[-1].amount == 10.0
+
+
+@pytest.fixture
 def modify_pending_order_payment_call() -> ToolCall:
     return ToolCall(
         id="11",

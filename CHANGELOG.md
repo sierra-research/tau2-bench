@@ -88,6 +88,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   excluded. `VerdictFingerprint` gains `input_error_units`, so voice-v2
   packages prepared before this change must be re-prepared.
 
+### Fixed
+- Retail `modify_pending_order_items` wrote the price and options of the last
+  replacement variant onto every modified item, so an order holding items of
+  different products ended up with identical items, and the resulting database
+  depended on the order in which items were listed. Each item now takes the price
+  and options of its own replacement variant.
+
 ## [2.0.0] - 2026-10-19
 
 > **⚠️ Scoring change — scores are not comparable with 1.x.** Communication checks,
