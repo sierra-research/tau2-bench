@@ -212,9 +212,188 @@ def test_resume_expands_requested_tasks_without_changing_conditions(
         languages=["en"],
     )
     before = (tmp_path / "benchmark-plan.json").read_bytes()
-    with pytest.raises(ValueError, match="effective benchmark conditions"):
+    with pytest.raises(ValueError, match="effective benchmark conditions") as raised:
         execute_plan(changed, tmp_path, ExecutionSettings(workers=1))
+    assert "llm_user" in str(raised.value)
     assert (tmp_path / "benchmark-plan.json").read_bytes() == before
+
+
+def test_resume_applies_scheduling_changes_without_replacing_recorded_conditions(
+    published_frame, tmp_path, monkeypatch
+):
+    """Concurrency, provider caps, and logging/retry flags are not evaluation settings.
+
+    The first run's recorded conditions stay the fingerprint later scores use.
+    The resumed execution still receives the requested scheduling values.
+    """
+    from tau2.data_model.benchmark import BenchmarkPlan
+    from tau2.runner import batch
+    from tau2.runner.presets import ExecutionSettings, execute_plan
+
+    root = tmp_path / "matrix"
+    runs = []
+    monkeypatch.setattr(
+        batch, "run_domains", lambda configs, **kwargs: runs.append(configs)
+    )
+    first = resolve_configs(
+        published_frame,
+        VoiceRunConfig(
+            task_ids=["0"],
+            max_concurrency=8,
+            log_level="ERROR",
+            max_retries=3,
+            verbose_logs=False,
+            retry_delay=1.0,
+            audio_native_config=AudioNativeConfig(),
+        ),
+        root,
+        domains=["retail"],
+        languages=["en"],
+    )
+    execute_plan(first, root, ExecutionSettings(workers=1))
+    saved = BenchmarkPlan.model_validate_json(
+        (root / "benchmark-plan.json").read_text()
+    )
+    fingerprint = saved.configs[0].benchmark.condition_fingerprint
+    conditions = saved.configs[0].benchmark.conditions
+    assert conditions.max_concurrency == 8
+
+    resumed = resolve_configs(
+        published_frame,
+        VoiceRunConfig(
+            task_ids=["0", "1"],
+            max_concurrency=1,
+            log_level="DEBUG",
+            max_retries=5,
+            provider_limits={"openai": 2},
+            verbose_logs=True,
+            retry_delay=2.0,
+            audio_native_config=AudioNativeConfig(),
+        ),
+        root,
+        domains=["retail"],
+        languages=["en"],
+    )
+    execute_plan(
+        resumed,
+        root,
+        ExecutionSettings(workers=1, provider_limits={"openai": 2}),
+    )
+
+    executed = runs[-1][0]
+    assert executed.benchmark.selected_task_ids == ["0", "1"]
+    assert executed.max_concurrency == 1
+    assert executed.log_level == "DEBUG"
+    assert executed.max_retries == 5
+    assert executed.provider_limits == {"openai": 2}
+    assert executed.verbose_logs is True
+    assert executed.retry_delay == 2.0
+    assert executed.benchmark.condition_fingerprint == fingerprint
+    assert executed.benchmark.conditions == conditions
+    reloaded = BenchmarkPlan.model_validate_json(
+        (root / "benchmark-plan.json").read_text()
+    )
+    assert reloaded.configs[0].max_concurrency == 1
+    assert reloaded.configs[0].benchmark.condition_fingerprint == fingerprint
+    assert reloaded.configs[0].benchmark.conditions == conditions
+
+
+def test_adding_a_cell_does_not_rewrite_scheduling_on_cells_left_unnamed(
+    published_frame, tmp_path, monkeypatch
+):
+    """A partial resume must not replace saved scheduling with this command's flags."""
+    from tau2.data_model.benchmark import BenchmarkPlan
+    from tau2.runner import batch
+    from tau2.runner.presets import ExecutionSettings, execute_plan
+
+    root = tmp_path / "matrix"
+    monkeypatch.setattr(batch, "run_domains", lambda configs, **kwargs: None)
+    execute_plan(
+        resolve_configs(
+            published_frame,
+            VoiceRunConfig(
+                task_ids=["0"],
+                max_concurrency=8,
+                log_level="ERROR",
+                max_retries=3,
+                audio_native_config=AudioNativeConfig(),
+            ),
+            root,
+            domains=["retail"],
+            languages=["en"],
+        ),
+        root,
+        ExecutionSettings(workers=1),
+    )
+    saved = BenchmarkPlan.model_validate_json(
+        (root / "benchmark-plan.json").read_text()
+    )
+    fingerprint = saved.configs[0].benchmark.condition_fingerprint
+    execute_plan(
+        resolve_configs(
+            published_frame,
+            VoiceRunConfig(
+                task_ids=["0"],
+                max_concurrency=1,
+                log_level="DEBUG",
+                max_retries=5,
+                audio_native_config=AudioNativeConfig(),
+            ),
+            root,
+            domains=["retail"],
+            languages=["pt"],
+        ),
+        root,
+        ExecutionSettings(workers=1),
+    )
+    reloaded = BenchmarkPlan.model_validate_json(
+        (root / "benchmark-plan.json").read_text()
+    )
+    by_language = {config.language: config for config in reloaded.configs}
+    assert set(by_language) == {"en", "pt"}
+    assert by_language["en"].max_concurrency == 8
+    assert by_language["en"].log_level == "ERROR"
+    assert by_language["en"].max_retries == 3
+    assert by_language["pt"].max_concurrency == 1
+    assert by_language["pt"].log_level == "DEBUG"
+    assert by_language["pt"].max_retries == 5
+    for config in by_language.values():
+        assert config.benchmark.condition_fingerprint == fingerprint
+        assert config.benchmark.conditions.max_concurrency == 8
+
+    omitted = tmp_path / "omitted"
+    execute_plan(
+        resolve_configs(
+            published_frame,
+            VoiceRunConfig(
+                task_ids=["0"],
+                max_concurrency=8,
+                audio_native_config=AudioNativeConfig(),
+            ),
+            omitted,
+            domains=["retail"],
+            languages=["en"],
+        ),
+        omitted,
+        ExecutionSettings(workers=1),
+    )
+    execute_plan(
+        resolve_configs(
+            published_frame,
+            VoiceRunConfig(task_ids=["0"], audio_native_config=AudioNativeConfig()),
+            omitted,
+            domains=["retail"],
+            languages=["pt"],
+        ),
+        omitted,
+        ExecutionSettings(workers=1),
+    )
+    omitted_plan = BenchmarkPlan.model_validate_json(
+        (omitted / "benchmark-plan.json").read_text()
+    )
+    omitted_by_language = {config.language: config for config in omitted_plan.configs}
+    assert omitted_by_language["en"].max_concurrency == 8
+    assert omitted_by_language["pt"].max_concurrency == 3
 
 
 def test_sample_scores_and_checkpoint_extension_are_explicit(
