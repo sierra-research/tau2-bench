@@ -107,12 +107,13 @@ class AudioNativeConfig(BaseModel):
         "phonic",
         "apriel",
         "smallest",
+        "digiself",
         "livekit",
         "launa",
         "resia_fullplex",
     ] = Field(
         default=DEFAULT_AUDIO_NATIVE_PROVIDER,
-        description="Audio native API provider: 'openai' (OpenAI Realtime), 'openai_live' (OpenAI Live), 'gemini' (Gemini Live), 'xai' (xAI Grok Voice Agent), 'nova' (Amazon Nova Sonic), 'qwen' (Alibaba Qwen Omni), 'avartha_pipecat' (hosted Avartha agent over Pipecat SmallWebRTC), 'phonic' (Phonic 1), 'apriel' (Apriel Voice realtime), 'smallest' (Smallest AI Hydra), 'launa' (Salesforce Launa), 'resia_fullplex' (Resia Fullplex 1), or 'livekit' (LiveKit cascaded STT→LLM→TTS)",
+        description="Audio native API provider: 'openai' (OpenAI Realtime), 'openai_live' (OpenAI Live), 'gemini' (Gemini Live), 'xai' (xAI Grok Voice Agent), 'nova' (Amazon Nova Sonic), 'qwen' (Alibaba Qwen Omni), 'avartha_pipecat' (hosted Avartha agent over Pipecat SmallWebRTC), 'phonic' (Phonic 1), 'apriel' (Apriel Voice realtime), 'smallest' (Smallest AI Hydra), 'digiself' (DigiSelf Speech to Speech), 'launa' (Salesforce Launa), 'resia_fullplex' (Resia Fullplex 1), or 'livekit' (LiveKit cascaded STT→LLM→TTS)",
     )
 
     transcription_language: Optional[str] = Field(
@@ -164,7 +165,7 @@ class AudioNativeConfig(BaseModel):
     realtime_generation: Optional[bool] = Field(
         default=None,
         description="Whether user LLM and TTS generation run without blocking audio ticks. "
-        "Defaults to enabled for openai_live, avartha_pipecat, and resia_fullplex "
+        "Defaults to enabled for openai_live, avartha_pipecat, resia_fullplex, and digiself "
         "and disabled for other providers.",
     )
 
@@ -178,6 +179,7 @@ class AudioNativeConfig(BaseModel):
             "avartha_pipecat",
             "resia_fullplex",
             "atoms",
+            "digiself",
         )
 
     @model_validator(mode="after")

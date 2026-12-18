@@ -387,6 +387,7 @@ _PROVIDERS_WITH_ENDPOINT_DETERMINED_MODEL: tuple[str, ...] = ()
 RUN_SETTINGS: dict[str, dict[str, tuple[type, ...]]] = {
     "smallest": {"transcript_reveal_cps": (int, float)},
     "atoms": {"endpoint": (str, type(None)), "bot": (dict, type(None))},
+    "digiself": {"transcript_reveal_cps": (int, float), "session_extra": (dict,)},
 }
 
 
@@ -398,6 +399,10 @@ def provider_run_settings(provider: str) -> Optional[dict]:
         return run_settings()
     if provider == "atoms":
         from tau2.voice.audio_native.atoms.discrete_time_adapter import run_settings
+
+        return run_settings()
+    if provider == "digiself":
+        from tau2.voice.audio_native.digiself.discrete_time_adapter import run_settings
 
         return run_settings()
     return None
@@ -445,7 +450,7 @@ def create_adapter(
 
     Args:
         provider: Provider identifier (openai, gemini, xai, nova, qwen,
-            avartha_pipecat, phonic, apriel, smallest, resia_fullplex, livekit).
+            avartha_pipecat, phonic, apriel, smallest, digiself, resia_fullplex, livekit).
         tick_duration_ms: Duration of each tick in milliseconds.
         send_audio_instant: If True, send audio in one call per tick.
         model: Model identifier. If None, uses the provider's default.
@@ -655,6 +660,19 @@ def create_adapter(
             model=model,
             reasoning_effort=reasoning_effort,
             audio_format=audio_format,
+        )
+    elif provider == "digiself":
+        from tau2.voice.audio_native.digiself.discrete_time_adapter import (
+            DiscreteTimeDigiSelfAdapter,
+        )
+
+        adapter = DiscreteTimeDigiSelfAdapter(
+            tick_duration_ms=tick_duration_ms,
+            send_audio_instant=send_audio_instant,
+            model=model,
+            reasoning_effort=reasoning_effort,
+            audio_format=audio_format,
+            language=language,
         )
     elif provider == "livekit":
         from tau2.data_model.cascaded import CascadedConfig

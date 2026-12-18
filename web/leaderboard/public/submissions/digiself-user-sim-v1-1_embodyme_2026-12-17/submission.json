@@ -1,0 +1,165 @@
+{
+  "model_name": "DigiSelf",
+  "model_organization": "EmbodyMe",
+  "submitting_organization": "EmbodyMe",
+  "submission_date": "2026-12-17",
+  "model_release": {
+    "release_date": "2026-12-15",
+    "announcement_url": "https://digiself.tech/",
+    "announcement_title": "DigiSelf"
+  },
+  "submission_type": "standard",
+  "modality": "voice",
+  "contact_info": {
+    "email": "dev@digiself.tech"
+  },
+  "results": {
+    "retail": {
+      "pass_1": 83.33333333333334
+    },
+    "airline": {
+      "pass_1": 90.0
+    },
+    "telecom": {
+      "pass_1": 100.0
+    }
+  },
+  "is_new": true,
+  "trajectories_available": true,
+  "trajectory_files": {
+    "airline": "en-airline",
+    "retail": "en-retail",
+    "telecom": "en-telecom"
+  },
+  "methodology": {
+    "evaluation_date": "2026-12-16",
+    "tau2_bench_version": "2.0.0",
+    "user_simulator": "v1.1",
+    "notes": "DigiSelf Speech to Speech API (intelligence level: high), full-duplex evaluation on the base airline/retail/telecom task sets, regular speech complexity, seed 300, 1 trial per task, through the digiself adapter. Caller simulator v1.1, the default benchmark caller (openai/gpt-5.5, reasoning low), with real-time caller generation and the default Opus 4.5 hallucination reviewer, which discarded and re-ran four calls. No other call was re-run. User-side voices are our own ElevenLabs voices, created with tau2's setup_voices script; not Sierra-managed submission voices.",
+    "verification": {
+      "modified_prompts": false,
+      "omitted_questions": false,
+      "details": "All 278 base tasks (airline 50, retail 114, telecom 114) have one scored trajectory. The submitted scores were computed from the saved trajectories with tau2 submit prepare and checked with tau2 submit validate. In the trajectory files, the absolute folder of the machine that ran the benchmark was removed from the paths of the noise files."
+    }
+  },
+  "voice_config": {
+    "provider": "digiself",
+    "model": "digiself-voice-1",
+    "tick_duration_seconds": 0.2,
+    "max_steps_seconds": 2400.0,
+    "user_tts_provider": "elevenlabs/eleven_v3"
+  },
+  "interaction_metrics": {
+    "version": "1.0",
+    "config": {
+      "tick_duration_sec": 0.2,
+      "no_yield_window_sec": 2.0,
+      "backchannel_yield_window_sec": 1.0,
+      "vocal_tic_yield_window_sec": 1.0,
+      "non_directed_yield_window_sec": 1.0,
+      "vocal_tic_response_window_sec": 2.0,
+      "non_directed_response_window_sec": 2.0
+    },
+    "domains": {
+      "airline": {
+        "response_latency_mean": 1.3006410256410232,
+        "yield_latency_mean": 0.9789473684210527,
+        "response_rate": 0.9842271293375394,
+        "yield_rate": 0.2923076923076923,
+        "agent_interruption_rate": 0.8359621451104101,
+        "selectivity_backchannel": 0.9132947976878613,
+        "selectivity_vocal_tic": 0.4883720930232558,
+        "selectivity_non_directed": 0.5454545454545454,
+        "counts": {
+          "n_simulations": 50,
+          "response_total": 317,
+          "yield_total": 65,
+          "backchannel_total": 173,
+          "vocal_tic_total": 86,
+          "non_directed_total": 44,
+          "agent_interrupts_count": 265
+        }
+      },
+      "retail": {
+        "response_latency_mean": 1.0218085106382992,
+        "yield_latency_mean": 0.9686274509803923,
+        "response_rate": 0.9947089947089947,
+        "yield_rate": 0.34,
+        "agent_interruption_rate": 0.623015873015873,
+        "selectivity_backchannel": 0.8877805486284289,
+        "selectivity_vocal_tic": 0.4530612244897959,
+        "selectivity_non_directed": 0.45192307692307687,
+        "counts": {
+          "n_simulations": 114,
+          "response_total": 756,
+          "yield_total": 150,
+          "backchannel_total": 401,
+          "vocal_tic_total": 245,
+          "non_directed_total": 104,
+          "agent_interrupts_count": 471
+        }
+      },
+      "telecom": {
+        "response_latency_mean": 0.9846963562753025,
+        "yield_latency_mean": 0.8732394366197184,
+        "response_rate": 0.9943639291465378,
+        "yield_rate": 0.5338345864661654,
+        "agent_interruption_rate": 0.4895330112721417,
+        "selectivity_backchannel": 0.8229166666666666,
+        "selectivity_vocal_tic": 0.3548387096774194,
+        "selectivity_non_directed": 0.5075075075075075,
+        "counts": {
+          "n_simulations": 114,
+          "response_total": 2484,
+          "yield_total": 133,
+          "backchannel_total": 288,
+          "vocal_tic_total": 558,
+          "non_directed_total": 333,
+          "agent_interrupts_count": 1216
+        }
+      }
+    },
+    "overall": {
+      "response_latency_mean": 1.102381964184875,
+      "yield_latency_mean": 0.9402714186737211,
+      "response_rate": 0.991100017731024,
+      "yield_rate": 0.3887140929246193,
+      "agent_interruption_rate": 0.6495036764661416,
+      "selectivity_backchannel": 0.8746640043276522,
+      "selectivity_vocal_tic": 0.432090675730157,
+      "selectivity_non_directed": 0.5016283766283766,
+      "counts": {
+        "n_simulations": 278,
+        "response_total": 3557,
+        "yield_total": 348,
+        "backchannel_total": 862,
+        "vocal_tic_total": 889,
+        "non_directed_total": 481,
+        "agent_interrupts_count": 1952
+      }
+    }
+  },
+  "reasoning_effort": "high",
+  "references": [
+    {
+      "title": "DigiSelf audio-native adapter",
+      "url": "https://github.com/sierra-research/tau2-bench/tree/main/src/tau2/voice/audio_native/digiself",
+      "type": "github"
+    },
+    {
+      "title": "Trajectories",
+      "url": "https://huggingface.co/datasets/EmbodyMe/tau-voice-digiself-2026-12-17",
+      "type": "huggingface"
+    },
+    {
+      "title": "DigiSelf Speech to Speech API documentation",
+      "url": "https://realtime-api-docs.digiself.tech/#/en/06-speech-to-speech/1-quickstart",
+      "type": "documentation"
+    },
+    {
+      "title": "DigiSelf",
+      "url": "https://digiself.tech",
+      "type": "other"
+    }
+  ]
+}

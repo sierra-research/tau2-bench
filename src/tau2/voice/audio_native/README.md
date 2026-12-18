@@ -17,6 +17,7 @@ Full-duplex voice evaluation via provider-specific realtime APIs. Each provider 
 | **phonic** | Native audio | Phonic speech-to-speech | phonic-1 |
 | **resia_fullplex** | Native audio | Resia Fullplex Live API (GPT-Live protocol, WebSocket) | resia-fullplex-1 |
 | **smallest** | Hosted voice agent | Smallest AI Hydra over WebSocket | Label (`--audio-native-model`, default `hydra`) |
+| **digiself** | Hosted voice agent | DigiSelf Speech to Speech over WebSocket | digiself-voice-1 (level by `--reasoning-effort`, default high) |
 | **livekit** | Cascaded (STT→LLM→TTS) | LiveKit + Deepgram + OpenAI | Configurable |
 
 ## Architecture
@@ -36,6 +37,7 @@ DiscreteTimeAdapter (adapter.py)          ← shared base class
 ├── atoms/discrete_time_adapter.py       ← hosted Atoms bot over a Twilio media stream (see atoms/README.md)
 ├── phonic/discrete_time_adapter.py       ← realtime audio pump (see phonic/README.md)
 ├── smallest/discrete_time_adapter.py     ← Hydra over WebSocket, server-side turn-taking (see smallest/README.md)
+├── digiself/discrete_time_adapter.py     ← realtime audio pump, server-side turn-taking (see digiself/README.md)
 └── livekit/discrete_time_adapter.py      ← own run_tick (cascaded pipeline, different interaction model)
 ```
 
@@ -81,6 +83,24 @@ sends the domain policy and tool schemas when the call starts, executes no
 tools itself, and records Hydra's session ID on each simulation. See the
 [Smallest provider guide](smallest/README.md) for the protocol, transcript
 pacing, and live test setup.
+
+## DigiSelf
+
+Call DigiSelf's Speech to Speech API over its WebSocket (requires the `voice`
+extra, `DIGISELF_API_KEY` and `DIGISELF_VOICE`):
+
+```bash
+export DIGISELF_VOICE=<voice-id>
+tau2 run --audio-native --benchmark none --domain retail \
+  --audio-native-provider digiself --num-tasks 1
+```
+
+DigiSelf runs the conversation, including turn-taking, server-side and on the
+wall clock; the adapter sends the domain policy and tool schemas when the call
+starts, streams the caller's audio in real time whatever the orchestrator is
+doing, executes no tools itself, and records DigiSelf's session ID on each
+simulation. See the [DigiSelf provider guide](digiself/README.md) for how
+simulated and wall-clock time relate, transcript pacing, and the tests.
 
 ## Adding a New Provider
 
