@@ -1,4 +1,5 @@
 import json
+from collections.abc import Iterable
 from copy import deepcopy
 from typing import Literal, Optional
 
@@ -698,6 +699,140 @@ class Tick(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+def _needs_item_space(left: str, right: str) -> bool:
+    """Separate nonempty items without modifying any author-supplied whitespace."""
+    return not left[-1].isspace() and not right[0].isspace()
+
+
+def join_item_text(fragments: Iterable[str]) -> str:
+    """Render distinct audio items in order, skipping only empty fragments."""
+    pieces: list[str] = []
+    for text in fragments:
+        if text:
+            if pieces and _needs_item_space(pieces[-1], text):
+                pieces.append(" ")
+            pieces.append(text)
+    return "".join(pieces)
+
+
+def _text_edges(chunk: ParticipantMessageBase) -> tuple[str, str, bool] | None:
+    """First/last text owners, and whether a verified frame supplied evidence."""
+    ids = chunk.utterance_ids
+    if not ids or not isinstance(chunk, AssistantMessage):
+        return None
+    raw = chunk.raw_data or {}
+    # A partially merged message can cross a serialization boundary.
+    edges = raw.get("transcript_edges")
+    if (
+        isinstance(edges, list)
+        and len(edges) == 3
+        and edges[0] in ids
+        and edges[1] in ids
+        and isinstance(edges[2], bool)
+    ):
+        return edges[0], edges[1], edges[2]
+    if len(ids) == 1:
+        verified = chunk.contains_speech and isinstance(
+            raw.get("proportional_transcript"), str
+        )
+        return ids[0], ids[0], verified
+    parts = raw.get("transcript_parts")
+    if (
+        not isinstance(parts, dict)
+        or parts.keys() != set(ids)
+        or not all(isinstance(value, str) for value in parts.values())
+    ):
+        return None
+    owners = [key for key in ids if parts[key]]
+    if not owners:
+        return None
+    visible = [parts[key] for key in owners]
+    if join_item_text(visible) != chunk.content and " ".join(visible) != chunk.content:
+        # Older recordings inserted a space at every change of item.
+        return None
+    return owners[0], owners[-1], True
+
+
+def join_chunk_text(
+    chunks: list[ParticipantMessageBase], *, raw_speech: bool = False
+) -> tuple[str, dict | None]:
+    """Join text without merging numbers from different assistant items.
+
+    An item can contribute audio and no characters. Preserve its audio ID for
+    timing, but use the adjacent *text* owners where the split is known.
+    Legacy frames keep their original merge or raw-export behavior.
+    """
+    content: list[str] = []
+    previous_ids: set[str] = set()
+    first = previous = None
+    # The summary spans the entire merge. Only a gap since the previous
+    # visible fragment affects the next local boundary.
+    verified = verified_gap = False
+    for chunk in chunks:
+        if not chunk.content:
+            # An audible single-owner frame can introduce a new ID before
+            # its first character arrives. Do not let that ID mask the
+            # preceding text owner when the next chunk is folded in.
+            audio_ids = set(chunk.utterance_ids or ())
+            raw = chunk.raw_data or {}
+            # Raw audio may be stripped from saved transcripts. A single
+            # item requires explicit evidence of an empty playback tick.
+            if isinstance(chunk, AssistantMessage) and (
+                (
+                    len(audio_ids) == 1
+                    and chunk.contains_speech
+                    and raw.get("proportional_transcript") == ""
+                )
+                or (
+                    len(audio_ids) > 1
+                    and raw.get("transcript_parts") == dict.fromkeys(audio_ids, "")
+                )
+            ):
+                verified = verified_gap = True
+            continue
+        ids = set(chunk.utterance_ids or ())
+        edges = _text_edges(chunk)
+        if content:
+            if previous and edges and (previous[2] or edges[2] or verified_gap):
+                separate = previous[1] != edges[0] and _needs_item_space(
+                    content[-1], chunk.content
+                )
+            else:
+                separate = (
+                    not raw_speech
+                    and bool(ids)
+                    and bool(previous_ids)
+                    and ids.isdisjoint(previous_ids)
+                )
+            if separate:
+                content.append(" ")
+        else:
+            first = edges
+        content.append(chunk.content)
+        verified_gap = False
+        previous_ids, previous = ids, edges
+        if edges and edges[2]:
+            verified = True
+
+    # The very next frame may be verified. Keep its neighbor's text edge even
+    # if only single-item frames (including audio-only frames) have arrived.
+    metadata = None
+    if (
+        first
+        and previous
+        and (verified or any(c.utterance_ids != [first[0]] for c in chunks))
+    ):
+        metadata = {"transcript_edges": [first[0], previous[1], verified]}
+    elif verified and not content:
+        empty = {i: "" for c in chunks for i in c.utterance_ids or ()}
+        metadata = (
+            {"proportional_transcript": ""}
+            if len(empty) == 1
+            else {"transcript_parts": empty}
+        )
+    return "".join(content), metadata
+
+
 def merge_message_chunks(
     message_class: type[ParticipantMessageBase],
     chunks: list[ParticipantMessageBase],
@@ -771,29 +906,7 @@ def merge_message_chunks(
         script_golds = [chunk.audio_script_gold for chunk in chunks]
         merged_script_gold = merge_audio_script_gold(script_golds)
 
-    # --- Merge text content (utterance-id-aware spacing) ---
-    content_parts: list[str] = []
-    prev_utterance_ids: set[str] = set()
-
-    for chunk in chunks:
-        chunk_content = chunk.content or ""
-        if not chunk_content:
-            continue
-
-        chunk_utterance_ids = set(chunk.utterance_ids or [])
-
-        if (
-            content_parts
-            and chunk_utterance_ids
-            and prev_utterance_ids
-            and chunk_utterance_ids.isdisjoint(prev_utterance_ids)
-        ):
-            content_parts.append(" ")
-
-        content_parts.append(chunk_content)
-        prev_utterance_ids = chunk_utterance_ids
-
-    merged_content = "".join(content_parts)
+    merged_content, text_metadata = join_chunk_text(chunks)
 
     # --- Merge utterance_ids (order-preserving dedup) ---
     merged_utterance_ids: list[str] = []
@@ -824,6 +937,7 @@ def merge_message_chunks(
     return message_class(
         role=first_role,
         content=merged_content,
+        raw_data=text_metadata,
         is_audio=first_is_audio,
         audio_content=merged_audio_content,
         audio_format=deepcopy(first_format) if first_format else None,

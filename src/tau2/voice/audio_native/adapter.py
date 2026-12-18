@@ -22,7 +22,7 @@ from tau2.config import (
     TELEPHONY_ULAW_SILENCE,
     resolve_audio_native_model,
 )
-from tau2.data_model.audio import TELEPHONY_AUDIO_FORMAT, AudioFormat
+from tau2.data_model.audio import TELEPHONY_AUDIO_FORMAT, AudioEncoding, AudioFormat
 from tau2.data_model.usage import UsageRecord
 from tau2.environment.tool import Tool
 from tau2.voice.audio_native.tick_result import (
@@ -92,6 +92,12 @@ class DiscreteTimeAdapter(ABC):
 
         self.tick_duration_ms = tick_duration_ms
         self.audio_format = audio_format or TELEPHONY_AUDIO_FORMAT
+        # Padding repeats a single byte. Both bytes of a silent PCM16
+        # sample are zero, whereas G.711 uses encoding-specific values.
+        self._silence_byte = {
+            AudioEncoding.PCM_S16LE: b"\x00",
+            AudioEncoding.ALAW: b"\xd5",
+        }.get(self.audio_format.encoding, TELEPHONY_ULAW_SILENCE)
         self.bytes_per_tick = int(
             self.audio_format.bytes_per_second * tick_duration_ms / 1000
         )
@@ -192,6 +198,8 @@ class DiscreteTimeAdapter(ABC):
         self._utterance_transcripts.clear()
         self._pending_tool_results.clear()
         self._skip_item_id = None
+        self._tick_usage_buffer.clear()
+        self._current_tick_number = None
 
     # -----------------------------------------------------------------------
     # Usage tracking
@@ -256,7 +264,7 @@ class DiscreteTimeAdapter(ABC):
             cumulative_user_audio_at_tick_start_ms=self._cumulative_user_audio_ms,
             bytes_per_tick=self.bytes_per_tick,
             bytes_per_second=self.audio_format.bytes_per_second,
-            silence_byte=TELEPHONY_ULAW_SILENCE,
+            silence_byte=self._silence_byte,
         )
 
         # 3. Prepend buffered audio from previous tick
@@ -267,7 +275,13 @@ class DiscreteTimeAdapter(ABC):
         result.skip_item_id = self._skip_item_id
 
         # 5. Provider-specific: send audio, receive events, process events
-        await self._execute_tick(user_audio, tick_number, result, tick_start)
+        try:
+            await self._execute_tick(user_audio, tick_number, result, tick_start)
+        finally:
+            # A failed tick has no consumer. Keep its usage in the ledger,
+            # but never attach it to a subsequent tick or a new connection.
+            result.usage_records.extend(self._tick_usage_buffer)
+            self._tick_usage_buffer.clear()
 
         # 6. Record simulation timing
         result.tick_sim_duration_ms = result.audio_sent_duration_ms
@@ -276,19 +290,17 @@ class DiscreteTimeAdapter(ABC):
         self._buffered_agent_audio = buffer_excess_audio(result, self.bytes_per_tick)
 
         # 8. Compute proportional transcript
+        if len(result.agent_audio_chunks) > 1 and len(result.item_ids) > 1:
+            result.transcript_parts = {}
         result.proportional_transcript = get_proportional_transcript(
             result.agent_audio_chunks,
             self._utterance_transcripts,
             item_id_map=self._item_id_map,
+            parts=result.transcript_parts,
         )
 
         # 9. Update skip state for next tick
         self._skip_item_id = result.skip_item_id
-
-        # 9b. Drain usage records reported during this tick
-        if self._tick_usage_buffer:
-            result.usage_records.extend(self._tick_usage_buffer)
-            self._tick_usage_buffer.clear()
 
         # 10. Update cumulative user audio tracking
         self._cumulative_user_audio_ms += int(result.audio_sent_duration_ms)
