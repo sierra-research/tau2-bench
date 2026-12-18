@@ -97,6 +97,13 @@ class DiscreteTimeAdapter(ABC):
         )
         self.send_audio_instant = send_audio_instant
         self.realtime_pacing = False
+        # Providers with their own clock keep ownership of the tick anchor.
+        self._clock_audio_packets = False
+        self._packet_end = 0.0
+        self._packet_guard = 0.0
+        self.packet_rebases = 0
+        self.packet_rebase_seconds = 0.0
+        self._tick_broken = False
         self._next_tick_start: float | None = None
         self._voip_interval_ms = DEFAULT_AUDIO_NATIVE_VOIP_PACKET_INTERVAL_MS
 
@@ -189,6 +196,10 @@ class DiscreteTimeAdapter(ABC):
         """
         self._buffered_agent_audio.clear()
         self._next_tick_start = None
+        self._packet_end = self._packet_guard = 0.0
+        self.packet_rebases = 0
+        self.packet_rebase_seconds = 0.0
+        self._tick_broken = False
         self._utterance_transcripts.clear()
         self._pending_tool_results.clear()
         self._skip_item_id = None
@@ -234,15 +245,37 @@ class DiscreteTimeAdapter(ABC):
 
         Subclasses implement _execute_tick() and _flush_pending_tool_results().
         """
-        tick_start = asyncio.get_running_loop().time()
+        if self._tick_broken:
+            raise RuntimeError("Previous tick failed. Disconnect before reuse.")
+        loop = asyncio.get_running_loop()
+        tick_start = loop.time()
+        period = self.tick_duration_ms / 1000
         if self.realtime_pacing:
             if self._next_tick_start is not None:
                 tick_start = self._next_tick_start
-            self._next_tick_start = tick_start + self.tick_duration_ms / 1000
+            self._next_tick_start = tick_start + period
         self._current_tick_number = tick_number
 
-        # 1. Flush pending tool results
-        await self._flush_pending_tool_results()
+        # 1. Include tool writes in the cost of this tick. Only the adapter
+        # that owns the packet clock can discard a missed wall-clock phase.
+        try:
+            await self._flush_pending_tool_results()
+        except (Exception, asyncio.CancelledError):
+            if self._clock_audio_packets:
+                # The socket may already have accepted a prefix of the batch.
+                self._pending_tool_results.clear()
+                self._tick_broken = True
+            raise
+        if self._clock_audio_packets:
+            ready = max(loop.time(), self._packet_guard, tick_start)
+            if ready >= tick_start + period:
+                self.packet_rebases += 1
+                self.packet_rebase_seconds += ready - tick_start
+                tick_start = ready
+            self._next_tick_start = tick_start + period
+            # Recover at most one packet per tick and at most 10% of its time.
+            recovery = min(period / 10, self._voip_interval_ms / 1000)
+            self._packet_end = max(tick_start + period, ready + period - recovery)
 
         # 2. Create tick result
         result = TickResult(
@@ -359,17 +392,54 @@ class DiscreteTimeAdapter(ABC):
             send_fn: Async callable that sends a chunk to the provider.
             chunk_size: Bytes per chunk when using VoIP-style sending.
         """
-        if len(audio) == 0:
+        if not audio:
             return
         if self.send_audio_instant:
             await send_fn(audio)
-        else:
-            offset = 0
-            while offset < len(audio):
-                chunk = audio[offset : offset + chunk_size]
-                await send_fn(chunk)
-                offset += len(chunk)
-                await asyncio.sleep(self._voip_interval_ms / 1000)
+            return
+
+        interval = self._voip_interval_ms / 1000
+        if chunk_size <= 0:
+            raise ValueError("chunk_size must be positive")
+        if not self._clock_audio_packets:
+            # Existing providers own their cadence and receive windows.
+            for offset in range(0, len(audio), chunk_size):
+                await send_fn(audio[offset : offset + chunk_size])
+                await asyncio.sleep(interval)
+            return
+
+        loop = asyncio.get_running_loop()
+        start = max(loop.time(), self._packet_guard)
+        duration = len(audio) / chunk_size * interval
+        end = max(self._packet_end, start + duration - min(interval, duration / 10))
+        if self._next_tick_start is None:
+            end = start + duration
+        # A short final packet consumes only its share of the media period.
+        # Start times are absolute. After a stall, spread the remaining audio
+        # out instead of streaming a backlog at twice the negotiated rate.
+        origin = 0
+        for offset in range(0, len(audio), chunk_size):
+            fraction = (offset - origin) / (len(audio) - origin)
+            due = max(start + fraction * (end - start), self._packet_guard)
+            while (delay := due - loop.time()) > 0:
+                await asyncio.sleep(delay)
+            packet = audio[offset : offset + chunk_size]
+            actual = loop.time()
+            await send_fn(packet)
+            finished = loop.time()
+            span = len(packet) / chunk_size * interval
+            self._packet_guard = actual + 0.8 * span
+            if finished - actual >= interval:
+                self._packet_guard = finished + 0.5 * span
+            if finished - due >= interval:
+                # Do not penalize a slow writer with another full sleep.
+                # Keep separation from its actual completion across ticks.
+                origin = offset + len(packet)
+                start = self._packet_guard
+                end = max(end, start + (len(audio) - origin) / chunk_size * interval)
+
+        while (delay := max(end, self._packet_guard) - loop.time()) > 0:
+            await asyncio.sleep(delay)
 
 
 # ---------------------------------------------------------------------------
