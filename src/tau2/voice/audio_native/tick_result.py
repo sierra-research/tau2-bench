@@ -154,6 +154,11 @@ class TickResult(BaseModel):
         exclude_if=lambda parts: not parts,
         description="Per-item fragments for a frame shared by multiple audio items",
     )
+    transcript_revisions: dict[str, str] = Field(
+        default_factory=dict,
+        exclude_if=lambda revisions: not revisions,
+        description="Confirmed replacements for an item's last audible fragment",
+    )
 
     # --- Interruption tracking ---
     was_truncated: bool = Field(
@@ -161,6 +166,11 @@ class TickResult(BaseModel):
     )
     truncated_audio_bytes: int = Field(
         default=0, description="Bytes of agent audio discarded due to interruption"
+    )
+    truncation_applied: bool = Field(
+        default=False,
+        exclude=True,
+        description="Interrupted audio has been removed. Later chunks can play normally.",
     )
     skip_item_id: Optional[str] = Field(
         default=None,
@@ -254,74 +264,33 @@ class TickResult(BaseModel):
     # PADDED AUDIO METHOD (use for playback/stereo overlay)
     # =========================================================================
 
+    @property
+    def interruption_offset_bytes(self) -> int:
+        """Map an input timestamp to a clamped byte position in this tick."""
+        if self.interruption_audio_start_ms is None:
+            return self.bytes_per_tick
+        elapsed_ms = (
+            self.interruption_audio_start_ms
+            - self.cumulative_user_audio_at_tick_start_ms
+        )
+        return min(
+            self.bytes_per_tick, max(0, elapsed_ms * self.bytes_per_second // 1000)
+        )
+
     def get_played_agent_audio(self) -> bytes:
-        """Get agent audio for this tick, PADDED to exactly bytes_per_tick.
-
-        Always returns exactly bytes_per_tick bytes with appropriate padding:
-        - If agent was interrupted: audio up to interruption + silence padding at end
-        - If agent started mid-tick: silence padding at beginning + audio
-        - Normal case: audio (capped/padded to bytes_per_tick)
-
-        Returns:
-            Exactly bytes_per_tick bytes of audio.
-
-        Raises:
-            ValueError: If bytes_per_tick is not set (== 0).
-        """
+        """Return one tick of playback, padding any unused time with silence."""
         if self.bytes_per_tick <= 0:
             raise ValueError(
                 f"bytes_per_tick must be > 0, got {self.bytes_per_tick}. "
                 "TickResult must be created with valid bytes_per_tick."
             )
 
-        raw_audio = self.agent_audio_data
-
-        if self.was_truncated and self.interruption_audio_start_ms is not None:
-            # Interruption case: return audio up to interruption point, pad at END
-            tick_start_ms = self.cumulative_user_audio_at_tick_start_ms
-            position_within_tick_ms = self.interruption_audio_start_ms - tick_start_ms
-
-            # Clamp to valid range [0, tick_duration_ms]
-            tick_duration_ms = (self.bytes_per_tick / self.bytes_per_second) * 1000
-            position_within_tick_ms = max(
-                0, min(position_within_tick_ms, tick_duration_ms)
-            )
-
-            # Calculate bytes played before interruption
-            max_bytes = int(position_within_tick_ms * self.bytes_per_second / 1000)
-
-            # Get audio up to interruption
-            result = []
-            current_total = 0
-            for data, item_id in self.agent_audio_chunks:
-                if current_total >= max_bytes:
-                    break
-                remaining = max_bytes - current_total
-                result.append(data[:remaining])
-                current_total += len(data[:remaining])
-            played_audio = b"".join(result)
-
-            # Pad with silence at END (agent was speaking, then stopped)
-            if len(played_audio) < self.bytes_per_tick:
-                padding = self.silence_byte * (self.bytes_per_tick - len(played_audio))
-                played_audio = played_audio + padding
-
-            return played_audio
-
-        # Normal case (no interruption)
-        if len(raw_audio) == 0:
-            # No audio this tick - full silence
-            return self.silence_byte * self.bytes_per_tick
-
-        if len(raw_audio) >= self.bytes_per_tick:
-            # Enough audio - return exactly bytes_per_tick
-            return raw_audio[: self.bytes_per_tick]
-
-        # Less audio than tick - need to pad
-        # TODO: If we had info about when agent started speaking within tick,
-        # we could pad at beginning. For now, assume agent started at tick start.
-        padding = self.silence_byte * (self.bytes_per_tick - len(raw_audio))
-        return raw_audio + padding
+        # Some adapters mark a cut without trimming the raw chunks themselves.
+        limit = self.bytes_per_tick
+        if self.was_truncated and not self.truncation_applied:
+            limit = self.interruption_offset_bytes
+        audio = self.agent_audio_data[:limit]
+        return audio + self.silence_byte * (self.bytes_per_tick - len(audio))
 
     def truncate_agent_audio(
         self,
@@ -330,7 +299,7 @@ class TickResult(BaseModel):
         cumulative_user_audio_at_tick_start_ms: int,
         bytes_per_tick: int,
     ) -> int:
-        """Mark truncation point using tick-based timing.
+        """Keep the unpadded audio heard before a timed interruption.
 
         Args:
             item_id: The item ID to skip future audio from.
@@ -344,6 +313,7 @@ class TickResult(BaseModel):
             Bytes that were received but won't be 'played'.
         """
         self.was_truncated = True
+        self.truncation_applied = True
         self.skip_item_id = item_id
         self.interruption_audio_start_ms = audio_start_ms
         self.cumulative_user_audio_at_tick_start_ms = (
@@ -351,11 +321,13 @@ class TickResult(BaseModel):
         )
         self.bytes_per_tick = bytes_per_tick
 
-        # Calculate how much was received vs how much would have been played
-        received = self.agent_audio_bytes
-        played_bytes = len(self.get_played_agent_audio())
-        discarded = max(0, received - played_bytes)
-        self.truncated_audio_bytes = discarded
+        # Trim once, before computing the transcript, speech flag or provider
+        # receipt. Audio arriving for a new item later in this tick can survive.
+        self.agent_audio_chunks, tail = _split_audio(
+            self.agent_audio_chunks, self.interruption_offset_bytes
+        )
+        discarded = sum(len(data) for data, _ in tail)
+        self.truncated_audio_bytes += discarded
         return discarded
 
     def summary(self) -> str:
@@ -373,18 +345,10 @@ class TickResult(BaseModel):
         for event_type, count in sorted(event_counts.items()):
             parts.append(f"    - {event_type}: {count}")
         if self.agent_audio_bytes > 0:
-            received_ms = (self.agent_audio_bytes / self.bytes_per_second) * 1000
-            played_bytes = len(self.get_played_agent_audio())
-            played_ms = (played_bytes / self.bytes_per_second) * 1000
-            if self.was_truncated:
-                parts.append(
-                    f"  Agent audio: {played_bytes} bytes ({played_ms:.0f}ms) played, "
-                    f"{self.agent_audio_bytes} bytes ({received_ms:.0f}ms) received"
-                )
-            else:
-                parts.append(
-                    f"  Agent audio: {self.agent_audio_bytes} bytes ({received_ms:.0f}ms)"
-                )
+            played_ms = self.agent_audio_bytes * 1000 / self.bytes_per_second
+            parts.append(
+                f"  Agent audio: {self.agent_audio_bytes} bytes ({played_ms:.0f}ms)"
+            )
         if self.was_truncated:
             truncated_ms = (self.truncated_audio_bytes / self.bytes_per_second) * 1000
             parts.append(
@@ -413,64 +377,49 @@ class TickResult(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+def _split_audio(
+    chunks: List[Tuple[bytes, Optional[str]]], limit: int
+) -> tuple[List[Tuple[bytes, Optional[str]]], List[Tuple[bytes, Optional[str]]]]:
+    """Split once at a byte boundary, preserving item ownership and order."""
+    for index, (data, item_id) in enumerate(chunks):
+        if len(data) <= limit:
+            limit -= len(data)
+            continue
+        head, tail = chunks[:index], chunks[index:]
+        if limit:
+            head.append((data[:limit], item_id))
+            tail[0] = (data[limit:], item_id)
+        return head, tail
+    return chunks, []
+
+
 def buffer_excess_audio(
     result: TickResult,
     bytes_per_tick: int,
 ) -> List[Tuple[bytes, Optional[str]]]:
-    """Cap *result.agent_audio_chunks* to *bytes_per_tick* bytes.
+    """Keep one tick of raw audio and return the overflow for later playback.
 
-    Splits the chunk list into a "keep" portion (written back to
-    ``result.agent_audio_chunks``) and an "excess" portion that is returned
-    for the caller to buffer until the next tick.
-
-    When ``result.was_truncated`` is True the excess is discarded instead
-    (byte count added to ``result.truncated_audio_bytes``) and an empty list
-    is returned.
+    Adapters that mark an interruption without filtering the queue still
+    discard overflow. An applied cut already removed the affected audio.
     """
-    if result.was_truncated:
-        total_bytes = 0
-        keep_chunks: List[Tuple[bytes, Optional[str]]] = []
-        discarded_bytes = 0
-
-        for chunk_data, item_id in result.agent_audio_chunks:
-            if total_bytes + len(chunk_data) <= bytes_per_tick:
-                keep_chunks.append((chunk_data, item_id))
-                total_bytes += len(chunk_data)
-            else:
-                space_left = bytes_per_tick - total_bytes
-                if space_left > 0:
-                    keep_chunks.append((chunk_data[:space_left], item_id))
-                    discarded_bytes += len(chunk_data) - space_left
-                else:
-                    discarded_bytes += len(chunk_data)
-                total_bytes = bytes_per_tick
-
-        result.agent_audio_chunks = keep_chunks
-        result.truncated_audio_bytes += discarded_bytes
+    result.agent_audio_chunks, overflow = _split_audio(
+        result.agent_audio_chunks, bytes_per_tick
+    )
+    if result.was_truncated and not result.truncation_applied:
+        result.truncated_audio_bytes += sum(len(data) for data, _ in overflow)
         return []
+    return overflow
 
-    # Normal (non-truncated) case: buffer excess for next tick.
-    total_bytes = 0
-    keep_chunks: List[Tuple[bytes, Optional[str]]] = []
-    buffer_chunks: List[Tuple[bytes, Optional[str]]] = []
 
-    for index, (chunk_data, item_id) in enumerate(result.agent_audio_chunks):
-        if total_bytes + len(chunk_data) <= bytes_per_tick:
-            keep_chunks.append((chunk_data, item_id))
-            total_bytes += len(chunk_data)
-        else:
-            space_left = bytes_per_tick - total_bytes
-            if space_left > 0:
-                keep_chunks.append((chunk_data[:space_left], item_id))
-                buffer_chunks.append((chunk_data[space_left:], item_id))
-            else:
-                buffer_chunks.append((chunk_data, item_id))
-            # The rest is already buffered; don't rescan a growing audio backlog.
-            buffer_chunks.extend(result.agent_audio_chunks[index + 1 :])
-            break
-
-    result.agent_audio_chunks = keep_chunks
-    return buffer_chunks
+def audio_bytes_by_item(
+    chunks: List[Tuple[bytes, Optional[str]]],
+) -> dict[str, int]:
+    """Count unpadded bytes for each identified item in playback order."""
+    totals: dict[str, int] = {}
+    for data, item_id in chunks:
+        if item_id:
+            totals[item_id] = totals.get(item_id, 0) + len(data)
+    return totals
 
 
 def get_proportional_transcript(
@@ -489,23 +438,19 @@ def get_proportional_transcript(
         item_id_map: Optional mapping from the ID carried on audio chunks to
             the ID used as key in *utterance_transcripts*.  Nova needs this
             because it sends text and audio under different content IDs.
-        parts: If supplied, retain the split in a mixed frame for later merges.
+        parts: If supplied, retain the split in a mixed frame for later corrections.
     """
     if not agent_audio_chunks:
         return ""
 
-    audio_by_item: dict[str, int] = {}
-    for chunk_data, item_id in agent_audio_chunks:
-        if item_id:
-            audio_by_item[item_id] = audio_by_item.get(item_id, 0) + len(chunk_data)
-
     transcript_parts: list[str] = []
-    for item_id, audio_bytes in audio_by_item.items():
+    totals = audio_bytes_by_item(agent_audio_chunks)
+    for item_id, audio_bytes in totals.items():
         lookup_id = item_id_map.get(item_id, item_id) if item_id_map else item_id
         if lookup_id in utterance_transcripts:
             ut = utterance_transcripts[lookup_id]
             text = ut.get_transcript_for_audio(audio_bytes)
-            if parts is not None:
+            if parts is not None and len(totals) > 1:
                 parts[item_id] = text
             if text:
                 transcript_parts.append(text)

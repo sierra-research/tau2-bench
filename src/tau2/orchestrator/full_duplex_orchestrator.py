@@ -30,6 +30,7 @@ from tau2.orchestrator.orchestrator import DEFAULT_FIRST_AGENT_MESSAGE, BaseOrch
 from tau2.user.user_simulator import UserSimulator
 from tau2.user.user_simulator_base import FullDuplexUser
 from tau2.utils.llm_utils import get_cost
+from tau2.utils.transcript.linearization import apply_transcript_revisions
 from tau2.utils.utils import get_now
 from tau2.voice.pricing import build_session_usage
 from tau2.voice.utils.transcript_utils import compute_proportional_user_transcripts
@@ -369,6 +370,7 @@ class FullDuplexOrchestrator(BaseOrchestrator[StreamingAgentT, StreamingUserT, T
             is_agent=True,
             pending_tool_results=self.pending_agent_tool_results,
         )
+        apply_transcript_revisions(self.ticks, agent_chunk, "agent_chunk")
         tick.agent_chunk = deepcopy(agent_chunk)
         tick.agent_tool_calls = [deepcopy(tc) for tc in agent_tool_calls]
         tick.agent_tool_results = [deepcopy(r) for r in agent_tool_results]
