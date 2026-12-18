@@ -6,7 +6,11 @@ import pandas as pd
 from loguru import logger
 from pydantic import BaseModel
 
-from tau2.data_model.simulation import Results, TerminationReason
+from tau2.data_model.simulation import (
+    CRITICAL_USER_SEVERITIES,
+    Results,
+    TerminationReason,
+)
 
 
 def is_successful(reward: float) -> bool:
@@ -93,9 +97,10 @@ class AgentMetrics(BaseModel):
 
     @property
     def sims_with_critical_user_errors(self) -> int:
-        return self.sims_by_max_user_severity.get(
-            "critical_helped", 0
-        ) + self.sims_by_max_user_severity.get("critical_hindered", 0)
+        return sum(
+            self.sims_by_max_user_severity.get(severity, 0)
+            for severity in CRITICAL_USER_SEVERITIES
+        )
 
     def as_dict(self) -> dict:
         data = {
@@ -368,12 +373,12 @@ def compute_metrics(results: Results) -> AgentMetrics:
                 for e in user_errors:
                     severity = e.severity or "unknown"
                     user_errors_by_severity[severity] += 1
-                    # Track max severity (critical_helped/critical_hindered > minor > unknown > none)
-                    if severity in ("critical_helped", "critical_hindered"):
+                    # Track max severity (critical user error > minor > unknown > none)
+                    if severity in CRITICAL_USER_SEVERITIES:
                         max_user_sev = severity
-                    elif severity == "minor" and max_user_sev not in (
-                        "critical_helped",
-                        "critical_hindered",
+                    elif (
+                        severity == "minor"
+                        and max_user_sev not in CRITICAL_USER_SEVERITIES
                     ):
                         max_user_sev = "minor"
                     elif max_user_sev == "none":
@@ -397,10 +402,7 @@ def compute_metrics(results: Results) -> AgentMetrics:
                 e
                 for e in sim.review.errors
                 if (e.source == "agent" and e.severity == "critical")
-                or (
-                    e.source == "user"
-                    and e.severity in ("critical_helped", "critical_hindered")
-                )
+                or (e.source == "user" and e.severity in CRITICAL_USER_SEVERITIES)
             ]
             if critical_errors:
                 first_critical = min(critical_errors, key=get_error_position)
@@ -416,11 +418,11 @@ def compute_metrics(results: Results) -> AgentMetrics:
                 for e in user_errors:
                     severity = e.severity or "unknown"
                     user_errors_by_severity[severity] += 1
-                    if severity in ("critical_helped", "critical_hindered"):
+                    if severity in CRITICAL_USER_SEVERITIES:
                         max_user_sev = severity
-                    elif severity == "minor" and max_user_sev not in (
-                        "critical_helped",
-                        "critical_hindered",
+                    elif (
+                        severity == "minor"
+                        and max_user_sev not in CRITICAL_USER_SEVERITIES
                     ):
                         max_user_sev = "minor"
                     elif max_user_sev == "none":
@@ -431,9 +433,7 @@ def compute_metrics(results: Results) -> AgentMetrics:
 
                 # Track first critical for user-only review
                 critical_user_errors = [
-                    e
-                    for e in user_errors
-                    if e.severity in ("critical_helped", "critical_hindered")
+                    e for e in user_errors if e.severity in CRITICAL_USER_SEVERITIES
                 ]
                 if critical_user_errors:
                     sims_by_first_critical_source["user"] += 1
