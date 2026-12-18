@@ -254,7 +254,13 @@ def test_unpaired_delta_does_not_retime_previous_speech(text_first):
         [audio(FRAME * 3), transcript("ABCD")],
         [pair[0]],
         [pair[1]],
-        [audio(FRAME, "r2", "a2"), transcript("M", "r2", "a2")],
+        [
+            parse_realtime_event(
+                {"type": "response.output_audio.done", "item_id": "a1"}
+            ),
+            audio(FRAME, "r2", "a2"),
+            transcript("M", "r2", "a2"),
+        ],
         [],
         [],
     )
@@ -267,6 +273,35 @@ def test_unpaired_delta_does_not_retime_previous_speech(text_first):
         "M",
     ]
     assert not cuts
+
+
+@pytest.mark.parametrize("text_tick", [2, 3, 4])
+@pytest.mark.parametrize("status", ["completed", "cancelled"])
+def test_late_text_waits_even_while_the_previous_span_is_playing(text_tick, status):
+    # ABC covers 60 ms. The next ten markers describe 60 + 40 ms of
+    # audio. Only 30 ms of that second span will reach the caller.
+    batches = [
+        [audio(FRAME * 3), transcript("ABC")],
+        [audio(FRAME * 3)],
+        [],
+        [],
+        [speech(90)],
+        [
+            audio(FRAME * 2),
+            parse_realtime_event(
+                {"type": "response.output_audio.done", "item_id": "a1"}
+            ),
+            done(status),
+        ],
+    ]
+    batches[text_tick].insert(0, transcript("DEFGHIJKLM"))
+    ticks, _, cuts = play(*batches)
+    assert [(m["item_id"], m["audio_end_ms"]) for m in cuts] == [("a1", 90)]
+    assert sum(t.agent_audio_bytes for t in ticks) == 90 * 8
+    assert sum(t.truncated_audio_bytes for t in ticks) == 70 * 8
+    assert history_text(as_caller(ticks[:-1])[0]) == ["ABC"]
+    expected = "ABCDEF" if status == "completed" else "ABC"
+    assert history_text(as_caller(ticks)[0]) == [expected]
 
 
 def test_queued_item_gets_its_own_transcript_boundary_before_it_plays():
@@ -359,6 +394,32 @@ def test_final_text_survives_every_completion_boundary(boundary):
     ]
     assert history_text(state) == ["退款失败"]
     assert state.ticks[1].other_chunk.content == "款失败"
+
+
+@pytest.mark.parametrize("drained", [False, True])
+@pytest.mark.parametrize("status", ["completed", "cancelled"])
+def test_audio_end_can_label_remaining_playback_but_cannot_revise_it(drained, status):
+    # A 30 ms item spans two ticks. In one schedule the text arrives
+    # before the last 10 ms plays, in the other it arrives just after.
+    end = parse_realtime_event(
+        {"type": "response.output_audio.done", "item_id": "a1", "response_id": "r1"}
+    )
+    late = [transcript("50"), end]
+    ticks, _, cuts = play(
+        [audio(FRAME + FRAME[:80])],
+        [] if drained else late,
+        late if drained else [],
+        [done(status)],
+    )
+    assert not cuts
+    assert [t.agent_audio_bytes for t in ticks] == [160, 80, 0, 0]
+    assert not any(t.transcript_revisions for t in ticks[:3])
+    assert history_text(as_caller(ticks[:3])[0]) == ([] if drained else ["50"])
+    revise = drained and status == "completed"
+    assert ticks[-1].transcript_revisions == ({"a1": "50"} if revise else {})
+    assert history_text(as_caller(ticks)[0]) == (
+        ["50"] if not drained or revise else []
+    )
 
 
 @pytest.mark.parametrize("cut", [False, True])
@@ -1718,7 +1779,29 @@ def test_unpaired_audio_can_wait_behind_a_different_item(text_in_cut):
         [audio(FRAME * 2), item_end(), done("completed")],
     )
     assert [(m["item_id"], m["audio_end_ms"]) for m in cuts] == [("a1", 30)]
-    assert history_text(as_caller(ticks)[0]) == ["ZABC"]
+    # Check each item's actual contribution, independently of how the
+    # caller renders the separator between distinct items.
+    assert ticks[-1].transcript_revisions == {"a1": "ABC"}
+    caller, _ = as_caller(ticks)
+    assert [
+        (t.other_chunk.utterance_ids, t.other_chunk.content or "")
+        for t in caller.ticks
+        if t.other_chunk and t.other_chunk.contains_speech
+    ] == [(["a0"], "Z"), (["a1"], ""), (["a1"], "ABC")]
+    # Compare with the same 30 ms of audio and the same text placement,
+    # but no interruption or unheard suffix.
+    control, _, _ = play(
+        [
+            audio(FRAME, "r0", "a0"),
+            transcript("Z", "r0", "a0"),
+            done("completed", "r0"),
+            audio(FRAME + FRAME[:80]),
+        ],
+        [],
+        [transcript("ABC"), item_end(), done("completed")],
+        [],
+    )
+    assert history_text(caller) == history_text(as_caller(control)[0])
 
 
 @pytest.mark.parametrize("reconnect", [False, True])

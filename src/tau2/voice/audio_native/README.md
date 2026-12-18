@@ -90,9 +90,11 @@ cannot cut a replacement response in this tick or the next.
 Playback, the speech flag and proportional text use the same unpadded
 audio. Silence padding uses the session encoding and does not count toward
 the duration reported to the server. For each item, the adapter records a
-new span when both audio and text have advanced. Once playback reaches
-unpaired audio, a text-only batch may include words for audio still in
-flight. The adapter waits for more audio, a media end or confirmation.
+new span when both audio and text have advanced. A text-only batch after
+unpaired audio may include words for audio still in flight, even while
+an earlier span is playing. The adapter waits for more audio, a media end
+or confirmation. A media end can release text on a remaining audible
+fragment. Revising a fragment already played requires confirmation.
 This can delay text or leave it out if the stream stops without further
 evidence. An explicit `completed` status on the output item or its
 response can confirm the remaining text. The event name alone is

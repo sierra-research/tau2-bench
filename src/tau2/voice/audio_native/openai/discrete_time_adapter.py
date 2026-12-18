@@ -146,13 +146,11 @@ class _RealtimeTranscript(UtteranceTranscript):
         """
         audio, chars = self._bounds[-1]
         end = len(self.transcript_received)
-        # Once playback reaches an unpaired span, text alone could expose
-        # words for media still in flight. This includes the first span of
-        # an item queued behind another. While a previous paired span is
-        # still playing, continue to pair the next span in the backlog.
+        # Whether the previous span is still playing says nothing about
+        # how much audio this text describes. A text-only batch must not
+        # seal an audio-only backlog while more media can still arrive.
         pending_text = (
             self.audio_bytes_received > audio
-            and self.audio_bytes_played >= audio
             and self.audio_bytes_received == self._prior_audio_end
             and not self.audio_ended
             and not self.confirmed
