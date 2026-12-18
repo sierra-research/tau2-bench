@@ -158,35 +158,22 @@ class DiscreteTimeLaunaAdapter(DiscreteTimeOpenAIAdapter):
             # Reject late audio for all cancelled IDs, but stop transcript
             # pairing only for audio we actually discard. A timed cut has
             # already recorded any item that was partially retained.
+            tail = chunks[self._timed_prefix_chunks :]
             self._truncated_items.update(
-                item_id
-                for _, item_id in chunks[self._timed_prefix_chunks :]
-                if item_id is not None
+                item_id for _, item_id in tail if item_id is not None
             )
-            buffered_bytes = sum(len(data) for data, _ in self._buffered_agent_audio)
-            self._buffered_agent_audio.clear()
+            # Service cancellation has no VAD timestamp. Keep any timed
+            # prefix, but let a later speech start cut new audio in this tick.
             if result.interruption_audio_start_ms is None:
-                result.truncate_agent_audio(
-                    item_id=self._last_audio_item_id,
-                    audio_start_ms=result.cumulative_user_audio_at_tick_start_ms,
-                    cumulative_user_audio_at_tick_start_ms=(
-                        result.cumulative_user_audio_at_tick_start_ms
-                    ),
-                    bytes_per_tick=result.bytes_per_tick,
-                )
-                result.vad_events.append("interrupted")
-            else:
-                # This service's interruption is not response-scoped. Drop
-                # audio added since the onset, preserving the timed prefix.
-                # The entire closed queue might have fit before the onset.
-                # In that case no earlier call actually truncated playback.
-                tail = result.agent_audio_chunks[self._timed_prefix_chunks :]
-                if tail:
-                    result.was_truncated = True
-                    result.truncation_applied = True
-                result.truncated_audio_bytes += sum(len(data) for data, _ in tail)
-                del result.agent_audio_chunks[self._timed_prefix_chunks :]
-            result.truncated_audio_bytes += buffered_bytes
+                result.skip_item_id = self._last_audio_item_id
+                if "interrupted" not in result.vad_events:
+                    result.vad_events.append("interrupted")
+            if tail or result.interruption_audio_start_ms is None:
+                result.was_truncated = True
+                result.truncation_applied = True
+            result.truncated_audio_bytes += sum(len(data) for data, _ in tail)
+            del result.agent_audio_chunks[self._timed_prefix_chunks :]
+            self._buffered_agent_audio.clear()
             self._output_converter.reset()
 
         if isinstance(event, SpeechStartedEvent) and (
