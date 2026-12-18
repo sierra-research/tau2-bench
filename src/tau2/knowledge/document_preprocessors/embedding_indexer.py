@@ -9,7 +9,10 @@ from tau2.knowledge.embedders import (
     OpenAIEmbedder,
     OpenRouterEmbedder,
 )
-from tau2.knowledge.embeddings_cache import get_embeddings_cache
+from tau2.knowledge.embeddings_cache import (
+    document_embedder_params,
+    get_embeddings_cache,
+)
 from tau2.knowledge.registry import register_document_preprocessor
 
 EMBEDDER_REGISTRY = {
@@ -40,7 +43,7 @@ class EmbeddingIndexer(BaseDocumentPreprocessor):
             **kwargs,
         )
         self.embedder_type = embedder_type
-        self.embedder_params = embedder_params or {}
+        self.embedder_params = document_embedder_params(embedder_type, embedder_params)
         self.state_key = state_key
         self.content_field = content_field
         self.batch_size = batch_size
@@ -55,14 +58,9 @@ class EmbeddingIndexer(BaseDocumentPreprocessor):
                     f"Unknown embedder_type: {self.embedder_type}. Available: {available}"
                 )
 
-            # For document indexing, we explicitly disable the instruction prefix
-            # Documents should be embedded as-is (no instruction prefix)
-            params = dict(self.embedder_params)
-            if self.embedder_type == "openrouter":
-                # Explicitly set query_instruction to empty to disable it for documents
-                params.setdefault("query_instruction", "")
-
-            self._embedder = EMBEDDER_REGISTRY[self.embedder_type](**params)
+            self._embedder = EMBEDDER_REGISTRY[self.embedder_type](
+                **self.embedder_params
+            )
 
         return self._embedder
 
