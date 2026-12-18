@@ -656,6 +656,18 @@ def create_adapter(
             reasoning_effort=reasoning_effort,
             audio_format=audio_format,
         )
+    elif provider == "minicpm_o5":
+        from tau2.voice.audio_native.minicpm_o5.discrete_time_adapter import (
+            DiscreteTimeO5Adapter,
+        )
+
+        adapter = DiscreteTimeO5Adapter(
+            tick_duration_ms=tick_duration_ms,
+            send_audio_instant=send_audio_instant,
+            model=model,
+            reasoning_effort=reasoning_effort,
+            audio_format=audio_format,
+        )
     elif provider == "livekit":
         from tau2.data_model.cascaded import CascadedConfig
         from tau2.voice.audio_native.livekit.discrete_time_adapter import (
