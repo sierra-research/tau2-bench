@@ -45,7 +45,9 @@ function LeaderboardPreview({ onViewFullLeaderboard, onNavigate }) {
       if (!manifestResponse.ok) return
       const manifest = await manifestResponse.json()
 
-      const textDirs = [...(manifest.submissions || []), ...(manifest.legacy_submissions || [])]
+      // Legacy v1 results are not comparable with current submissions and are
+      // hidden by default on the full leaderboard, so exclude them here too.
+      const textDirs = manifest.submissions || []
 
       // Load text submissions once; they feed both the Core and Knowledge cards.
       const coreModels = []

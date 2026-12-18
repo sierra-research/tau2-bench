@@ -14,6 +14,46 @@ test('direct load: homepage', async ({ page }) => {
   await expect(page.getByText('How τ-bench has evolved')).toBeVisible()
 })
 
+test('homepage core preview excludes legacy submissions', async ({ page }) => {
+  await page.route('**/submissions/manifest.json', route => route.fulfill({
+    json: {
+      submissions: ['current'],
+      legacy_submissions: ['legacy'],
+    },
+  }))
+
+  const submissions = {
+    current: {
+      model_name: 'Current Model',
+      model_organization: 'Current Org',
+      submission_type: 'standard',
+      results: {
+        retail: { pass_1: 80 },
+        airline: { pass_1: 80 },
+        telecom: { pass_1: 80 },
+      },
+    },
+    legacy: {
+      model_name: 'Legacy Model',
+      model_organization: 'Legacy Org',
+      results: {
+        retail: { pass_1: 99 },
+        airline: { pass_1: 99 },
+        telecom: { pass_1: 99 },
+      },
+    },
+  }
+
+  await page.route('**/submissions/*/submission.json', route => {
+    const dir = route.request().url().split('/submissions/')[1].split('/')[0]
+    return route.fulfill({ json: submissions[dir] })
+  })
+
+  await page.goto('/')
+  const coreCard = page.locator('.preview-table-wrapper').nth(2)
+  await expect(coreCard.locator('.preview-model-name')).toHaveText(['Current Model'])
+})
+
 test('direct load: leaderboard defaults to τ³-Banking', async ({ page }) => {
   await page.goto('/leaderboard')
   await expect(page).toHaveTitle(/Leaderboard — τ-bench/)
