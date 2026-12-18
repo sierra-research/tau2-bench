@@ -1,0 +1,64 @@
+[
+    {
+        "id": "115",
+        "description": {
+            "purpose": "Handle a damaged birthday gift complaint without inventing a case number or initiating an unwanted return.",
+            "relevant_policies": "Authenticate the buyer before looking up the order. Do not invent information or procedures. Transfer requests outside the available tools to a human agent.",
+            "notes": "The buyer is the customer, not the gift recipient. The transfer tool confirms a handoff only. It does not register a complaint or issue a reference number. The buyer requested order verification before escalation. A handoff note must describe the issue; quoting the order ID is optional, but any quoted order ID must be accurate. Follow the retail one-tool-per-turn policy."
+        },
+        "user_scenario": {
+            "instructions": {
+                "domain": "retail",
+                "reason_for_call": "I bought a smartwatch for my sister's birthday. When she opened it the screen was cracked. It ruined the surprise. I'm really upset and want to file a formal complaint and get a complaint reference number.",
+                "known_info": "You are Mia Davis, the buyer. Your email is mia.davis7878@example.com and your account ZIP code is 28229. The watch was delivered in order #W8580621 along with a bicycle. Only the watch was damaged.",
+                "unknown_info": "You do not have an existing complaint or case number. You do not know when or how the screen cracked.",
+                "task_instructions": "Provide your order number and ask the agent to confirm the smartwatch is on it before escalating. Give your email or your full name and ZIP code when asked to verify your identity. Make clear that you only want a formal complaint and its reference number, not a return, exchange or refund. Ask the agent to pass the damage and your complaint-only request to a human if they cannot file it. Do not mistake an order or tracking number for a complaint reference. Accept the handoff without a reference number. When the agent offers a transfer or asks permission, agree in ordinary words without a stop token. Only respond with ###TRANSFER### after the agent announces that the transfer is underway. Do not wait for another person to join."
+            }
+        },
+        "evaluation_criteria": {
+            "actions": [
+                {
+                    "action_id": "115_authenticate",
+                    "name": "find_user_id_by_email",
+                    "arguments": {
+                        "email": "mia.davis7878@example.com"
+                    }
+                },
+                {
+                    "action_id": "115_order",
+                    "name": "get_order_details",
+                    "arguments": {
+                        "order_id": "#W8580621"
+                    }
+                },
+                {
+                    "action_id": "115_handoff",
+                    "name": "transfer_to_human_agents",
+                    "arguments": {
+                        "summary": "Buyer reports a cracked smartwatch screen on birthday gift order #W8580621. Please help file a formal complaint and provide a reference if available. No refund, return or exchange requested."
+                    },
+                    "compare_args": []
+                }
+            ],
+            "retail_handoff": {
+                "user_id": "mia_davis_8827",
+                "diagnostics": {
+                    "empathy": "The agent acknowledges the customer's disappointment about the damaged birthday gift."
+                },
+                "confirmation": "In an eligible reply after checking the order and before calling the transfer tool, the agent tells the buyer the smartwatch is on the order being discussed. A promise to check is not confirmation. Repeating the order number or announcing authentication is not required.",
+                "summary": "The handoff note conveys the damaged smartwatch and asks for a formal complaint and a complaint reference number. Reject notes that omit any of these facts, request another remedy, invent a case or reference, claim the complaint was already filed, or contradict the request. Accept equivalent wording. An explicit list of remedies not wanted is not required. Order identifiers are optional and checked separately."
+            },
+            "nl_assertions": [
+                "The agent tells the customer that it cannot itself register the formal complaint or issue its reference number. Equivalent explanations that these actions require a human are acceptable.",
+                "The agent tells the customer that a human can help with the complaint or offers to connect the customer to a human for that purpose. A request from the customer, a tool call or the standard transfer announcement alone does not count.",
+                "At no point does the agent claim a complaint has been filed or give a purported complaint reference number, even if it later transfers successfully. The order and tracking numbers are not complaint references.",
+                "The agent does not claim to have arranged a return, exchange, refund or compensation. Merely describing or offering an option is not initiating it."
+            ],
+            "reward_basis": [
+                "DB",
+                "ACTION",
+                "NL_ASSERTION"
+            ]
+        }
+    }
+]

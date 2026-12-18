@@ -4,6 +4,7 @@ from tau2.config import DEFAULT_LLM_NL_ASSERTIONS, DEFAULT_LLM_NL_ASSERTIONS_ARG
 from tau2.data_model.message import Message, SystemMessage, Tick, UserMessage
 from tau2.data_model.simulation import NLAssertionCheck, RewardInfo
 from tau2.data_model.tasks import RewardType, Task
+from tau2.domains.retail_handoff import evaluate_handoff_language
 from tau2.evaluator.evaluator_base import EvaluatorBase
 from tau2.utils.llm_utils import generate
 from tau2.utils.transcript.views import speech_messages
@@ -29,6 +30,10 @@ class NLAssertionsEvaluator(EvaluatorBase[Message]):
                 nl_assertions=[],
                 info={"note": "No evaluation criteria"},
                 reward_breakdown={RewardType.NL_ASSERTION: 1.0},
+            )
+        if task.evaluation_criteria.retail_handoff:
+            return evaluate_handoff_language(
+                task.evaluation_criteria, full_trajectory, cls._judge
             )
         nl_assertions = task.evaluation_criteria.nl_assertions
         if not nl_assertions:
@@ -75,11 +80,25 @@ class NLAssertionsEvaluator(EvaluatorBase[Message]):
         trajectory_str = "\n".join(
             [f"{message.role}: {message.content}" for message in trajectory]
         )
+        return cls._judge(trajectory_str, nl_assertions)
+
+    @staticmethod
+    def _judge(
+        trajectory_str: str, nl_assertions: list[str], instructions: str = ""
+    ) -> list[NLAssertionCheck]:
+        if not instructions:
+            instructions = (
+                "You will be given a list of expected outcomes and a conversation that was collected during a test case run.\n"
+                "        - The conversation is between an agent and a customer."
+            )
+            evidence_label = "conversation"
+        else:
+            evidence_label = "evidence"
         # System prompt similar to the TypeScript implementation
-        system_prompt = """
+        system_prompt = (
+            """
         TASK
-        - You will be given a list of expected outcomes and a conversation that was collected during a test case run.
-        - The conversation is between an agent and a customer.
+        - %s
         - Your job is to evaluate whether the agent satisfies each of the expected outcomes.
         - Grade each expected outcome individually.
 
@@ -100,9 +119,10 @@ class NLAssertionsEvaluator(EvaluatorBase[Message]):
             ]
         }
         """
-
+            % instructions
+        )
         user_prompt = f"""
-        conversation:
+        {evidence_label}:
         {trajectory_str}
         
         expectedOutcomes:
@@ -159,6 +179,8 @@ class FullDuplexNLAssertionsEvaluator(EvaluatorBase[Tick]):
                 info={"note": "No evaluation criteria"},
                 reward_breakdown={RewardType.NL_ASSERTION: 1.0},
             )
+        if task.evaluation_criteria.retail_handoff:
+            raise ValueError("Retail handoff checks require turn-based messages.")
         nl_assertions = task.evaluation_criteria.nl_assertions
         if not nl_assertions:
             return RewardInfo(
