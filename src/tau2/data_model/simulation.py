@@ -46,7 +46,13 @@ from tau2.data_model.semantic_communication import (
     CommunicateScoring,
     SemanticCommunicateSettings,
 )
-from tau2.data_model.tasks import Action, EnvAssertion, RewardType, Task
+from tau2.data_model.tasks import (
+    Action,
+    EnvAssertion,
+    EvaluationCriteria,
+    RewardType,
+    Task,
+)
 from tau2.data_model.usage import SessionUsage
 from tau2.data_model.voice import SpeechComplexity, SpeechEnvironment, VoiceSettings
 from tau2.environment.environment import EnvironmentInfo
@@ -1486,11 +1492,7 @@ class Results(BaseModel):
 
     @staticmethod
     def _task_metrics(task: Task) -> dict:
-        eval_metrics = (
-            task.evaluation_criteria.info()
-            if task.evaluation_criteria is not None
-            else {}
-        )
+        eval_metrics = (task.evaluation_criteria or EvaluationCriteria()).info()
         num_actions = (
             eval_metrics["num_agent_actions"] + eval_metrics["num_user_actions"]
         )
