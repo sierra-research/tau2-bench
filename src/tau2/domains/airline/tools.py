@@ -347,6 +347,10 @@ class AirlineTools(ToolKitBase):  # Tools
         # Add baggage fee
         total_price += self._fee(50) * nonfree_baggages
 
+        payment_ids = [payment_method.payment_id for payment_method in payment_methods]
+        if len(payment_ids) != len(set(payment_ids)):
+            raise ValueError("Each payment method can only be used once")
+
         for payment_method in payment_methods:
             payment_id = payment_method.payment_id
             amount = payment_method.amount
