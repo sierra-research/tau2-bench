@@ -8,6 +8,12 @@ from pydantic import BaseModel
 
 from tau2.data_model.simulation import Results, TerminationReason
 
+_TASK_COLUMNS = [
+    "task_num_agent_actions",
+    "task_num_user_actions",
+    "task_num_actions",
+]
+
 
 def is_successful(reward: float) -> bool:
     """
@@ -134,6 +140,18 @@ def get_metrics_df(results: Results) -> tuple[pd.DataFrame, int]:
     Returns the maximum number of trials that can be used for pass^k metrics.
     """
     df = results.to_df()
+    if df.empty:
+        # With no simulations, to_df() has no rows from which to infer columns.
+        df = df.reindex(
+            columns=[
+                "task_id",
+                "termination_reason",
+                "reward",
+                "agent_cost",
+                "info_num_trials",
+                *_TASK_COLUMNS,
+            ]
+        )
 
     infra_count = (
         df.termination_reason == TerminationReason.INFRASTRUCTURE_ERROR
@@ -172,7 +190,7 @@ def get_tasks_pass_hat_k(results: Results) -> pd.DataFrame:
     """
     df, max_k = get_metrics_df(results)
     if df.empty or max_k == 0:
-        return pd.DataFrame()
+        return pd.DataFrame(columns=_TASK_COLUMNS).rename_axis("task_id")
     dfs = []
     for k in range(1, max_k + 1):
         res = df.groupby("task_id")["success"].apply(
@@ -181,12 +199,7 @@ def get_tasks_pass_hat_k(results: Results) -> pd.DataFrame:
         res.name = f"pass^{k}"
         dfs.append(res)
     df_pass_hat_k = pd.concat(dfs, axis=1)
-    task_columns = [
-        "task_num_agent_actions",
-        "task_num_user_actions",
-        "task_num_actions",
-    ]
-    df_task_infos = df.groupby("task_id").first()[task_columns]
+    df_task_infos = df.groupby("task_id").first()[_TASK_COLUMNS]
     df_pass_hat_k = df_task_infos.join(df_pass_hat_k)
     return df_pass_hat_k
 
