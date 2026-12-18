@@ -20,6 +20,7 @@ from tau2.data_model.message import (
     UserMessage,
 )
 from tau2.data_model.simulation import (
+    CRITICAL_USER_SEVERITIES,
     Review,
     RunConfig,
     SimulationRun,
@@ -1127,7 +1128,7 @@ class ConsoleDisplay:
                 else ("red" if metrics.sims_with_critical_user_errors > 0 else "yellow")
             )
             user_sev_parts = []
-            for sev in ["critical_helped", "critical_hindered", "minor"]:
+            for sev in [*CRITICAL_USER_SEVERITIES, "minor"]:
                 count = metrics.user_errors_by_severity.get(sev, 0)
                 if count > 0:
                     color = "red" if sev.startswith("critical") else "yellow"
@@ -1141,7 +1142,7 @@ class ConsoleDisplay:
 
             # User errors - sims by max severity
             user_sim_parts = []
-            for sev in ["critical_helped", "critical_hindered", "minor", "none"]:
+            for sev in [*CRITICAL_USER_SEVERITIES, "minor", "none"]:
                 count = metrics.sims_by_max_user_severity.get(sev, 0)
                 if count > 0:
                     if sev.startswith("critical"):
@@ -1203,9 +1204,8 @@ class ConsoleDisplay:
                     reverse=True,
                 )
                 for tag, severities in sorted_tags:
-                    # Format: tag: minor=X, critical_helped=Y, critical_hindered=Z
                     parts = []
-                    for sev in ["minor", "critical_helped", "critical_hindered"]:
+                    for sev in ["minor", *CRITICAL_USER_SEVERITIES]:
                         if sev in severities and severities[sev] > 0:
                             color = "yellow" if sev == "minor" else "red"
                             label = sev.replace("_", " ")
