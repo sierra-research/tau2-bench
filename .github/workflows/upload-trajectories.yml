@@ -261,6 +261,9 @@ jobs:
     needs: [resolve, download-and-check]
     runs-on: ubuntu-24.04
     environment: trajectory-upload
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 120
     env:
       BUCKET: ${{ needs.resolve.outputs.bucket }}
@@ -283,6 +286,7 @@ jobs:
             s3.us-west-2.amazonaws.com:443
             sts.us-west-2.amazonaws.com:443
             sts.amazonaws.com:443
+            *.actions.githubusercontent.com:443
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -332,8 +336,7 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          role-to-assume: ${{ vars.AWS_TRAJECTORY_UPLOAD_ROLE_ARN }}
           aws-region: us-west-2
 
       - name: Check destination prefix is empty
