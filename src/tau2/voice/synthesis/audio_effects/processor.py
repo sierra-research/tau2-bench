@@ -46,6 +46,7 @@ class PendingEffectState(BaseModel):
     audio_bytes: bytes
     offset: int = 0
     info: Optional[dict] = None
+    speech_insert: Optional[UserSpeechInsert] = None
 
     @property
     def remaining_bytes(self) -> int:
@@ -218,6 +219,7 @@ class StreamingAudioEffectsMixin:
                                     audio_bytes=audio.data,
                                     offset=0,
                                     info={"type": item.type, "value": item.text},
+                                    speech_insert=item,
                                 )
                                 triggered_speech_insert = item
                                 logger.debug(
@@ -227,21 +229,24 @@ class StreamingAudioEffectsMixin:
         # Build out-of-turn speech track (separate from the other tracks)
         oot_track = np.zeros(num_samples, dtype=np.float64)
         pending_effect_completed = False
+        active_speech_insert = None
 
         if (
             pending_effect is not None
             and not pending_effect.is_complete
             and not is_speech
         ):
+            # Keep the label on the final (possibly partial) chunk too.
+            active_speech_insert = pending_effect.speech_insert
             oot_track, pending_effect, pending_effect_completed = (
                 self._get_pending_effect_track(pending_effect, num_samples)
             )
 
         source_effects = None
-        if burst_noise_file or triggered_speech_insert:
+        if burst_noise_file or active_speech_insert:
             source_effects = SourceEffectsResult(
                 burst_noise_file=burst_noise_file,
-                speech_insert=triggered_speech_insert,
+                speech_insert=active_speech_insert,
             )
 
         return StreamingChunkResult(
@@ -295,11 +300,7 @@ class StreamingAudioEffectsMixin:
         else:
             return (
                 portion_np,
-                PendingEffectState(
-                    audio_bytes=pending_effect.audio_bytes,
-                    offset=new_offset,
-                    info=pending_effect.info,
-                ),
+                pending_effect.model_copy(update={"offset": new_offset}),
                 completed,
             )
 
