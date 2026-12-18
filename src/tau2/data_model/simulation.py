@@ -406,6 +406,17 @@ class DBCheck(BaseModel):
 
     db_match: bool
     db_reward: float
+    out_of_scope_writes: Annotated[
+        Optional[list[str]],
+        Field(
+            description=(
+                "Agent-DB fields that the run changed but the reference "
+                "trajectory leaves unchanged. Gates ENV_ASSERTION when DB "
+                "is not in the reward basis."
+            ),
+            default=None,
+        ),
+    ]
 
 
 class ActionCheck(BaseModel):

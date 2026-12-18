@@ -1,5 +1,5 @@
 from copy import deepcopy
-from typing import Callable
+from typing import Any, Callable, Optional
 
 from loguru import logger
 
@@ -11,7 +11,107 @@ from tau2.data_model.simulation import DBCheck, EnvAssertionCheck, RewardInfo
 from tau2.data_model.tasks import RewardType, Task
 from tau2.environment.environment import Environment
 from tau2.evaluator.evaluator_base import EvaluatorBase
+from tau2.evaluator.policy_actions import policy_allowed_actions
 from tau2.utils.transcript.views import tool_messages
+
+_MISSING = object()
+
+
+def _flatten(value: Any, prefix: str, out: dict[str, Any]) -> dict[str, Any]:
+    """Flatten a dumped DB into {"path.to[0].field": leaf_value}."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _flatten(item, f"{prefix}.{key}" if prefix else str(key), out)
+    elif isinstance(value, list):
+        for i, item in enumerate(value):
+            _flatten(item, f"{prefix}[{i}]", out)
+    else:
+        out[prefix] = value
+    return out
+
+
+def _dump_agent_db(environment: Environment) -> Optional[dict[str, Any]]:
+    if environment.tools is None or environment.tools.db is None:
+        return None
+    return _flatten(environment.tools.db.model_dump(), "", {})
+
+
+def get_out_of_scope_writes(
+    initial_db: Optional[dict[str, Any]],
+    gold_db: Optional[dict[str, Any]],
+    predicted_db: Optional[dict[str, Any]],
+    allowed_db: Optional[dict[str, Any]] = None,
+) -> list[str]:
+    """
+    Agent-DB fields that the run changed but the reference trajectory does not.
+
+    Fields the reference trajectory writes are left to the env assertions, so
+    alternative ways of reaching the goal state are still accepted. Only
+    writes to fields that the reference trajectory leaves untouched (for
+    example suspending another line, or an unrequested data refuel) are
+    reported. `allowed_db` is the DB after the reference trajectory and the
+    actions the domain policy also allows for the task; the fields those
+    actions write are in scope too.
+    """
+    if initial_db is None or gold_db is None or predicted_db is None:
+        return []
+    changed_by_gold = {
+        path
+        for reference_db in (gold_db, allowed_db)
+        if reference_db is not None
+        for path in initial_db.keys() | reference_db.keys()
+        if initial_db.get(path, _MISSING) != reference_db.get(path, _MISSING)
+    }
+    return sorted(
+        path
+        for path in initial_db.keys() | predicted_db.keys()
+        if path not in changed_by_gold
+        and initial_db.get(path, _MISSING) != predicted_db.get(path, _MISSING)
+    )
+
+
+def _replay_actions(environment: Environment, actions: list) -> None:
+    for action in actions:
+        try:
+            environment.make_tool_call(
+                tool_name=action.name,
+                requestor=action.requestor,
+                **action.arguments,
+            )
+        except Exception as e:
+            logger.warning(
+                f"Error in golden actions {action.name}({action.arguments}): {e}"
+            )
+
+
+def _allowed_agent_db(
+    task: Task,
+    domain_name: str,
+    environment_constructor: Callable[..., Environment],
+    env_kwargs: dict,
+    initialization_data,
+    initialization_actions,
+    message_history,
+    strict_replay: bool,
+) -> Optional[dict[str, Any]]:
+    """
+    The agent DB after the reference trajectory and the actions the domain
+    policy also allows for this task, or None if there are none.
+    """
+    allowed_actions = policy_allowed_actions(domain_name, initialization_actions)
+    if not allowed_actions:
+        return None
+    environment = environment_constructor(**deepcopy(env_kwargs))
+    environment.set_state(
+        initialization_data=initialization_data,
+        initialization_actions=initialization_actions,
+        message_history=message_history,
+        strict=strict_replay,
+    )
+    _replay_actions(
+        environment, (task.evaluation_criteria.actions or []) + allowed_actions
+    )
+    return _dump_agent_db(environment)
 
 
 class EnvironmentEvaluator(EvaluatorBase[Message]):
@@ -101,6 +201,7 @@ class EnvironmentEvaluator(EvaluatorBase[Message]):
             message_history=message_history,
             strict=strict_replay,
         )
+        initial_agent_db = _dump_agent_db(gold_environment)
         golden_actions = task.evaluation_criteria.actions or []
         for action in golden_actions:
             try:
@@ -128,7 +229,26 @@ class EnvironmentEvaluator(EvaluatorBase[Message]):
             db_reward = 0.0
             db_match = False
 
-        db_check = DBCheck(db_match=db_match, db_reward=db_reward)
+        out_of_scope_writes = get_out_of_scope_writes(
+            initial_agent_db,
+            _dump_agent_db(gold_environment),
+            _dump_agent_db(predicted_environment),
+            _allowed_agent_db(
+                task,
+                gold_environment.domain_name,
+                environment_constructor,
+                env_kwargs,
+                initialization_data,
+                initialization_actions,
+                message_history,
+                strict_replay,
+            ),
+        )
+        db_check = DBCheck(
+            db_match=db_match,
+            db_reward=db_reward,
+            out_of_scope_writes=out_of_scope_writes,
+        )
 
         # Run env assertions
         env_assertions = task.evaluation_criteria.env_assertions or []
@@ -153,6 +273,14 @@ class EnvironmentEvaluator(EvaluatorBase[Message]):
             reward_breakdown[RewardType.DB] = db_reward
             reward *= db_reward
         if RewardType.ENV_ASSERTION in task.evaluation_criteria.reward_basis:
+            if (
+                RewardType.DB not in task.evaluation_criteria.reward_basis
+                and out_of_scope_writes
+            ):
+                # Without a DB check, env assertions only see the fields they
+                # name; a write the reference trajectory never makes would
+                # otherwise go unscored.
+                env_assertion_reward = 0.0
             reward_breakdown[RewardType.ENV_ASSERTION] = env_assertion_reward
             reward *= env_assertion_reward
 
@@ -258,6 +386,7 @@ class FullDuplexEnvironmentEvaluator(EvaluatorBase[Tick]):
             message_history=message_history,
             strict=strict_replay,
         )
+        initial_agent_db = _dump_agent_db(gold_environment)
         golden_actions = task.evaluation_criteria.actions or []
         for action in golden_actions:
             try:
@@ -285,7 +414,26 @@ class FullDuplexEnvironmentEvaluator(EvaluatorBase[Tick]):
             db_reward = 0.0
             db_match = False
 
-        db_check = DBCheck(db_match=db_match, db_reward=db_reward)
+        out_of_scope_writes = get_out_of_scope_writes(
+            initial_agent_db,
+            _dump_agent_db(gold_environment),
+            _dump_agent_db(predicted_environment),
+            _allowed_agent_db(
+                task,
+                gold_environment.domain_name,
+                environment_constructor,
+                env_kwargs,
+                initialization_data,
+                initialization_actions,
+                message_history,
+                strict_replay,
+            ),
+        )
+        db_check = DBCheck(
+            db_match=db_match,
+            db_reward=db_reward,
+            out_of_scope_writes=out_of_scope_writes,
+        )
 
         # Run env assertions
         env_assertions = task.evaluation_criteria.env_assertions or []
@@ -310,6 +458,14 @@ class FullDuplexEnvironmentEvaluator(EvaluatorBase[Tick]):
             reward_breakdown[RewardType.DB] = db_reward
             reward *= db_reward
         if RewardType.ENV_ASSERTION in task.evaluation_criteria.reward_basis:
+            if (
+                RewardType.DB not in task.evaluation_criteria.reward_basis
+                and out_of_scope_writes
+            ):
+                # Without a DB check, env assertions only see the fields they
+                # name; a write the reference trajectory never makes would
+                # otherwise go unscored.
+                env_assertion_reward = 0.0
             reward_breakdown[RewardType.ENV_ASSERTION] = env_assertion_reward
             reward *= env_assertion_reward
 

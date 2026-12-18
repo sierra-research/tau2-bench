@@ -82,6 +82,12 @@ def recombine_reward(reward_info: dict, new_basis: list[str]) -> tuple[float, di
 
     for component in new_basis:
         component_reward = compute_component_reward(reward_info, component)
+        if component == "ENV_ASSERTION" and "DB" not in new_basis:
+            # Same gate as EnvironmentEvaluator: unscored DB writes outside
+            # the reference trajectory fail the env assertions.
+            db_check = reward_info.get("db_check") or {}
+            if db_check.get("out_of_scope_writes"):
+                component_reward = 0.0
         breakdown[component] = component_reward
         reward *= component_reward
 
