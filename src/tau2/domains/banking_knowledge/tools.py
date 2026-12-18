@@ -3129,9 +3129,7 @@ For deposits without available images, the dispute will proceed based on custome
 
         # Check minimum balance ($25)
         try:
-            current_holdings = float(
-                str(account.get("current_holdings", "0")).replace(",", "")
-            )
+            current_holdings = _parse_balance(account.get("current_holdings", "0"))
         except ValueError:
             current_holdings = 0.0
 
