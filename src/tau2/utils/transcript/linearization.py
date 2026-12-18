@@ -4,15 +4,17 @@ This view preserves containment-aware prompt ordering. It deliberately differs
 from raw call transcripts, utterance-indexed audio, and tool replay order.
 """
 
-from typing import Optional
+from typing import Literal, Optional
 
 from loguru import logger
 
 from tau2.data_model.message import (
+    AssistantMessage,
     EnvironmentMessage,
     Message,
     ParticipantMessageBase,
     SystemMessage,
+    Tick,
 )
 from tau2.data_model.transcript import (
     InputMessageType,
@@ -32,6 +34,54 @@ _PRIORITY_OTHER = 0  # Other speech comes first
 _PRIORITY_SELF = 1  # Self speech comes second
 _PRIORITY_TOOL = 2  # Tool pairs come after speech
 _PRIORITY_CONTINUATION = 3  # Continuation of split segment comes last
+
+
+def apply_transcript_revisions(
+    ticks: list[ParticipantTick] | list[Tick],
+    message: Message | None,
+    channel: Literal["other_chunk", "self_chunk", "agent_chunk"],
+    history: list[Message] | None = None,
+) -> None:
+    """Correct the last audible fragment of each confirmed assistant item.
+
+    Replace tick objects, never mutate messages already handed to a participant
+    or shallow-copied into an in-flight generation. Keep the original per-tick
+    transcript in raw_data for replay. A correction creates no speech event.
+    """
+    if not isinstance(message, AssistantMessage) or not message.raw_data:
+        return
+    revisions = message.raw_data.get("transcript_revisions")
+    if not isinstance(revisions, dict) or not revisions:
+        return
+    pending = dict(revisions)
+    replacements: dict[int, AssistantMessage] = {}
+    for index in range(len(ticks) - 1, -1, -1):
+        tick = ticks[index]
+        old = getattr(tick, channel)
+        if not isinstance(old, AssistantMessage) or not old.contains_speech:
+            continue
+        ids = old.utterance_ids or []
+        match = pending.keys() & set(ids)
+        if not match:
+            continue
+        raw = old.raw_data or {}
+        parts = dict(raw.get("transcript_parts") or {})
+        parts.update({key: pending.pop(key) for key in match})
+        if all(key in parts for key in ids):
+            content = " ".join(parts[key] for key in ids if parts[key])
+            if len(ids) > 1:
+                raw = {**raw, "transcript_parts": parts}
+            revised = old.model_copy(update={"content": content, "raw_data": raw})
+            ticks[index] = tick.model_copy(update={channel: revised})
+            replacements[id(old)] = revised
+        if not pending:
+            break
+    # The agent's history holds the same frames. Match by identity so old
+    # messages with equal text and audio remain unchanged.
+    if history and replacements:
+        for index, chunk in enumerate(history):
+            if id(chunk) in replacements:
+                history[index] = replacements[id(chunk)]
 
 
 def expand_env_chunks(
