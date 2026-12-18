@@ -1,0 +1,49 @@
+{
+  "model_name": "CUGA (GLM-5.3-Flash)",
+  "model_organization": "IBM",
+  "submitting_organization": "IBM",
+  "submission_date": "2026-12-06",
+  "submission_type": "standard",
+  "modality": "text",
+  "contact_info": {
+    "email": "segev.shlomov1@ibm.com",
+    "name": "Segev Shlomov"
+  },
+  "results": {
+    "banking_knowledge": {
+      "pass_1": 51.28865979381443,
+      "pass_2": 38.83161512027492,
+      "pass_3": 32.47422680412371,
+      "pass_4": 28.865979381443296,
+      "retrieval_config": "alltools"
+    }
+  },
+  "is_new": true,
+  "trajectories_available": true,
+  "trajectory_files": {
+    "banking_knowledge": "banking_knowledge_results.json"
+  },
+  "references": [
+    {
+      "title": "CUGA τ³-bench adapter (cuga-eval, benchmarks/tau3)",
+      "url": "https://github.com/cuga-project/cuga-eval/tree/00391d7246ec4aecf1f521a48517b9932062c65e/benchmarks/tau3",
+      "type": "github"
+    },
+    {
+      "title": "CUGA agent",
+      "url": "https://github.com/cuga-project/cuga-agent",
+      "type": "github"
+    }
+  ],
+  "methodology": {
+    "evaluation_date": "2026-12-05",
+    "tau2_bench_version": "1.0.1",
+    "user_simulator": "gpt-5.5",
+    "notes": "Agent: CUGA (github.com/cuga-project/cuga-agent, commit 053afb67) in function-calling mode on GLM-5.3-Flash (temperature 0.1), run as a τ²-bench agent through the cuga-eval adapter (benchmarks/tau3, commit 00391d7). Benchmark side as shipped in τ²-bench v1.0.1: banking_knowledge base split, all 97 tasks x 4 trials, seed 300, max_steps 200, max_errors 10, retrieval_config alltools (text-embedding-3-large), tau2's user simulator on gpt-5.5 (reasoning_effort low), and tau2's NL-assertion judge (gpt-4.1-2025-04-14) for task_102. Every call to a tau2 tool is executed by tau2 and recorded in the trajectories. Inside the agent: CUGA's system prompt, which carries tau2's policy verbatim plus two added sections of instructions, and three helper tools that run inside the agent on text it has already received (calculate: exact arithmetic and day counts; compare_options: options checked against stated requirements; check_limit: counted limits and waiting periods); their calls are not tau2 tool calls and do not appear in the trajectories. Calls to tau2 tools leave out optional free-text arguments, so tau2's defaults apply. Limits: 120 tau2 tool calls per conversation (never reached; maximum 69) and CUGA's default of 70 steps per customer turn (reached in 1 of 388 simulations). Agent cost is not recorded (LiteLLM has no price for the model).",
+    "verification": {
+      "modified_prompts": false,
+      "omitted_questions": false,
+      "details": "All 97 banking_knowledge tasks with 4 trials each. tau2's tasks, tools, policy text, user simulator, retrieval configuration and evaluation are unchanged. The agent is CUGA with its own system prompt; the adapter, the prompt text and the helper functions are published with the adapter (see notes and references)."
+    }
+  }
+}
