@@ -30,6 +30,13 @@ def compute_component_reward(reward_info: dict, component: str) -> float:
         return 1.0  # No DB check defined
 
     elif component == "ENV_ASSERTION":
+        # ALL nests the environment details under "env". ENV stores them directly.
+        # The individual task assertions can all pass after an unrelated write.
+        info = reward_info.get("info") or {}
+        env_info = info.get("env") or info
+        scope = env_info.get("telecom_write_scope") or {}
+        if scope.get("violations"):
+            return 0.0
         env_assertions = reward_info.get("env_assertions")
         if not env_assertions:
             return 1.0  # No assertions defined

@@ -18,15 +18,12 @@ required of the agent, this page is for you.
   agent is **not** required to take this specific path; any sequence of
   tool calls that produces an equivalent DB end state passes the DB
   check.
-- The agent is required to match `actions` *only* when `RewardType.ACTION`
-  is in `reward_basis` (used in a small subset of `banking_knowledge`
-  tasks; **not used at all** in airline / retail / telecom). When that
-  flag is set, the listed actions are treated as the assumed-unique
-  correct trajectory — which is a strong assumption and is why most
-  τ-bench tasks deliberately do not use it.
-- This was a deliberate design choice (see [issue #224][issue-224] and
-  [RFC #129][issue-129] for the discussion). We surface this here so it
-  is harder to miss.
+- When `RewardType.ACTION` is in `reward_basis`, each listed action must
+  have a match. Some telecom tasks use this to require a human handoff.
+- Telecom tasks with scored environment assertions also check the effects
+  of provider writes during replay. See [Telecom writes](#telecom-writes).
+- For the rationale behind allowing alternative paths, see
+  [issue #224][issue-224] and [RFC #129][issue-129].
 
 [issue-224]: https://github.com/sierra-research/tau2-bench/issues/224
 [issue-129]: https://github.com/sierra-research/tau2-bench/issues/129
@@ -50,7 +47,7 @@ The reward components are evaluated by:
 | `RewardType` | Evaluator | What it checks |
 |--------------|-----------|----------------|
 | `DB` | `EnvironmentEvaluator` | After the simulation, does the predicted environment's DB hash match the target DB hash (target = fresh env + replay of `evaluation_criteria.actions`)? Any agent trajectory that produces an equivalent end state passes. |
-| `ENV_ASSERTION` | `EnvironmentEvaluator` | Do all `env_assertions` pass on the predicted environment? |
+| `ENV_ASSERTION` | `EnvironmentEvaluator` | Do the task's environment assertions and any applicable telecom write checks pass? |
 | `COMMUNICATE` | `CommunicateEvaluator` | Was every required item communicated? Uses the semantic LLM judge by default; substring matching only with `--communicate-scorer substring`. |
 | `NL_ASSERTION` | `NLAssertionsEvaluator` | Does an LLM judge return true for every entry in `nl_assertions`? (WIP) |
 | `ACTION` | `ActionEvaluator` | For every entry in `actions`, did the agent produce a matching tool call (per `Action.compare_with_tool_call`)? Use this only when you are confident `actions` enumerates the only acceptable trajectory. |
@@ -59,6 +56,49 @@ The final reward is the product. So if `reward_basis = [DB, COMMUNICATE]`,
 the reward is `db_reward * communicate_reward`. `actions` is consumed
 silently by `EnvironmentEvaluator` to set up the target environment, but
 the agent's tool-call trajectory is never directly compared to it.
+
+## Telecom writes
+
+For telecom tasks scored on `ENV_ASSERTION`, both communication modes inspect
+provider-side changes after each executed write, including synchronization
+after a user payment. Setup and initial history are excluded. Reads, rejected
+calls and attempts that leave no changes have no effect on this check. A
+reported tool error can still leave a change.
+
+The bundled tasks service the line identified by the initial caller's phone
+number. A write to another account's bill or line fails the check. For a
+second line on the same account, the task must name that line in a provider
+action and the reference replay must demonstrate the specific change. A read
+alone cannot authorize a write. Split additions can move toward the reference
+amount. Suspending and then restoring an unrelated line can therefore yield
+`db_match=True` and `reward=0`.
+
+The [telecom policy](../data/tau2/domains/telecom/main_policy.md) also
+constrains state transitions on the serviced line.
+
+- A payment request must be for an overdue bill. Moving a bill to
+  `AWAITING_PAYMENT` leaves it unpaid.
+- A suspension requires an expired contract or outstanding overdue debt.
+  Restoration requires a valid contract and no such debt. The evaluator
+  uses the scenario date. If the task requires a handoff, the agent can
+  transfer directly or settle the debt and restore an eligible line first.
+- The evaluator applies the 2 GB limit to the sum of positive refueling
+  changes during one support interaction, with a 1e-12 GB rounding allowance.
+
+A violation sets `ENV_ASSERTION` to zero. Individual task assertions, the DB
+check and action matching retain their own results. For `ALL`, inspect
+`RewardInfo.info["env"]["telecom_write_scope"]` when present. For `ENV`,
+inspect `RewardInfo.info["telecom_write_scope"]`. Both `violations` and
+`review` list the reason, record ID, tool and call ID.
+
+Unresolved callers, extra in-limit purchases without a matching refuel goal
+and domestic roaming changes on the caller's line are flagged for review
+without a score penalty. This check cannot establish conversational consent
+or see effects outside the simulated database or within a single tool call.
+It assumes the bundled support policy, including when using a custom task.
+
+Offline recombination preserves recorded violations. Replay older transcripts
+to apply the checks and compare scores using the same evaluator revision.
 
 ## Communication checks
 
@@ -194,11 +234,10 @@ changed by these diagnostic options.
 
 ## When does `RewardType.ACTION` get used?
 
-In the bundled tasks, `ACTION` only appears in `reward_basis` for a
-small subset of `banking_knowledge` tasks (about 9 out of ~100), where
-the *path* through specific knowledge-retrieval tools is the thing
-being evaluated. Airline, retail, and telecom never put `ACTION` in
-`reward_basis` — their evaluation is end-state only, by design.
+Some `banking_knowledge` tasks require specific knowledge-retrieval tools.
+Telecom also uses `ACTION` for tasks requiring a human handoff. Checking
+for a required handoff still allows an agent to resolve an overdue bill
+and restore an eligible line before transferring.
 
 If you build your own domain or task and want the agent's tool calls to
 be a hard requirement (not just a side-effect on the DB), you can put

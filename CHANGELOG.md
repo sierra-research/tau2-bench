@@ -88,6 +88,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   excluded. `VerdictFingerprint` gains `input_error_units`, so voice-v2
   packages prepared before this change must be re-prepared.
 
+### Fixed
+
+- Telecom tasks scored on environment assertions now reject unrelated
+  provider writes during replay, even if a later call reverses them
+  ([#459](https://github.com/sierra-research/tau2-bench/issues/459)).
+  The evaluator also checks payment, suspension, restoration and refueling
+  limits at the time of the write. Replay historical transcripts for
+  comparable scores. See [Telecom writes](docs/evaluation.md#telecom-writes).
+
 ## [2.0.0] - 2026-10-19
 
 > **⚠️ Scoring change — scores are not comparable with 1.x.** Communication checks,
