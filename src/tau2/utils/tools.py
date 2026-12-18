@@ -273,9 +273,8 @@ def to_functional_format(tool_call: ToolCall) -> str:
             value = tool_call.arguments[key]
             # Format the value appropriately
             if isinstance(value, str):
-                # Escape single quotes in strings
-                escaped_value = value.replace("'", "\\'")
-                arg_pairs.append(f"{key}='{escaped_value}'")
+                # repr() escapes backslashes, quotes and control characters
+                arg_pairs.append(f"{key}={repr(value)}")
             elif isinstance(value, (int, float, bool)) or value is None:
                 # Numbers, booleans, and None can be used directly
                 arg_pairs.append(f"{key}={value}")
