@@ -4,6 +4,7 @@ from tau2.config import DEFAULT_LLM_NL_ASSERTIONS, DEFAULT_LLM_NL_ASSERTIONS_ARG
 from tau2.data_model.message import Message, SystemMessage, Tick, UserMessage
 from tau2.data_model.simulation import NLAssertionCheck, RewardInfo
 from tau2.data_model.tasks import RewardType, Task
+from tau2.domains.retail_ownership import ownership_dialogue, ownership_verdicts
 from tau2.evaluator.evaluator_base import EvaluatorBase
 from tau2.utils.llm_utils import generate
 from tau2.utils.transcript.views import speech_messages
@@ -39,9 +40,15 @@ class NLAssertionsEvaluator(EvaluatorBase[Message]):
                 reward_breakdown={RewardType.NL_ASSERTION: 1.0},
             )
 
+        if task.evaluation_criteria.retail_ownership:
+            full_trajectory = ownership_dialogue(full_trajectory)
         nl_assertions_checks = cls.evaluate_nl_assertions(
             full_trajectory, nl_assertions
         )
+        if task.evaluation_criteria.retail_ownership:
+            nl_assertions_checks = ownership_verdicts(
+                nl_assertions, nl_assertions_checks
+            )
 
         # Calculate reward: 1 if all expectations are met, 0 otherwise
         all_expectations_met = all(result.met for result in nl_assertions_checks)
@@ -159,6 +166,8 @@ class FullDuplexNLAssertionsEvaluator(EvaluatorBase[Tick]):
                 info={"note": "No evaluation criteria"},
                 reward_breakdown={RewardType.NL_ASSERTION: 1.0},
             )
+        if task.evaluation_criteria.retail_ownership:
+            raise ValueError("Retail ownership checks require turn-based messages.")
         nl_assertions = task.evaluation_criteria.nl_assertions
         if not nl_assertions:
             return RewardInfo(

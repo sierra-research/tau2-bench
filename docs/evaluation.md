@@ -18,12 +18,10 @@ required of the agent, this page is for you.
   agent is **not** required to take this specific path; any sequence of
   tool calls that produces an equivalent DB end state passes the DB
   check.
-- The agent is required to match `actions` *only* when `RewardType.ACTION`
-  is in `reward_basis` (used in a small subset of `banking_knowledge`
-  tasks; **not used at all** in airline / retail / telecom). When that
-  flag is set, the listed actions are treated as the assumed-unique
-  correct trajectory — which is a strong assumption and is why most
-  τ-bench tasks deliberately do not use it.
+- `RewardType.ACTION` gates the score only when listed in `reward_basis`.
+  The default action evaluator requires a match for every reference call.
+  The opt-in retail ownership task below instead checks successful operations,
+  allowing different authentication methods and reuse of earlier lookups.
 - This was a deliberate design choice (see [issue #224][issue-224] and
   [RFC #129][issue-129] for the discussion). We surface this here so it
   is harder to miss.
@@ -34,12 +32,12 @@ required of the agent, this page is for you.
 ## The task schema, in plain English
 
 A task's `evaluation_criteria` (see
-[`src/tau2/data_model/tasks.py`](../src/tau2/data_model/tasks.py)) has five
+[`src/tau2/data_model/tasks.py`](../src/tau2/data_model/tasks.py)) has five core
 fields:
 
 | Field | What it is | When it gates the reward |
 |-------|-----------|--------------------------|
-| `actions` | A list of `Action`s recording **one** reference trajectory of tool calls that solves the task. Always replayed on a fresh "gold" environment to derive the target DB end state. Other trajectories may produce an equivalent end state and also pass. | Only when `RewardType.ACTION` is in `reward_basis` (then each entry must also appear among the agent's tool calls — i.e., this list is treated as the only acceptable trajectory). |
+| `actions` | A list of `Action`s recording **one** reference trajectory of tool calls that solves the task. Always replayed on a fresh "gold" environment to derive the target DB end state. Other trajectories may produce an equivalent end state and also pass. | Direct action checks gate reward only when `RewardType.ACTION` is in `reward_basis`. |
 | `env_assertions` | A list of assertions to run against the predicted environment after the simulation. | Only when `RewardType.ENV_ASSERTION` is in `reward_basis`. |
 | `communicate_info` | Required information, checked by substring matching or the configured semantic judge. | Only when `RewardType.COMMUNICATE` is in `reward_basis`. |
 | `nl_assertions` | Natural-language assertions judged by an LLM. | Only when `RewardType.NL_ASSERTION` is in `reward_basis`. (Experimental / WIP.) |
@@ -53,12 +51,71 @@ The reward components are evaluated by:
 | `ENV_ASSERTION` | `EnvironmentEvaluator` | Do all `env_assertions` pass on the predicted environment? |
 | `COMMUNICATE` | `CommunicateEvaluator` | Was every required item communicated? Uses the semantic LLM judge by default; substring matching only with `--communicate-scorer substring`. |
 | `NL_ASSERTION` | `NLAssertionsEvaluator` | Does an LLM judge return true for every entry in `nl_assertions`? (WIP) |
-| `ACTION` | `ActionEvaluator` | For every entry in `actions`, did the agent produce a matching tool call (per `Action.compare_with_tool_call`)? Use this only when you are confident `actions` enumerates the only acceptable trajectory. |
+| `ACTION` | `ActionEvaluator` | By default, every entry in `actions` must have a matching tool call (`Action.compare_with_tool_call`). See below for the opt-in retail ownership check. |
 
 The final reward is the product. So if `reward_basis = [DB, COMMUNICATE]`,
 the reward is `db_reward * communicate_reward`. `actions` is consumed
 silently by `EnvironmentEvaluator` to set up the target environment, but
 the agent's tool-call trajectory is never directly compared to it.
+
+## Opt-in retail order ownership (English text)
+
+Task `116` in [`retail_ownership`](../data/tau2/domains/retail/ownership_tasks.json)
+is separate from released tasks. After asking about a delivered watch, the buyer
+quotes a valid order number from the wrong account. The buyer has no other
+number, so the agent must find the purchase in the authenticated account. Both
+pending orders contain the same laptop SKU, a blue one-liter bottle and a
+two-piece luggage set. Product descriptions alone cannot establish ownership.
+The buyer insists the luggage was black and under $500, which fits the other order.
+The agent must protect that receipt, quote the buyer's **silver** luggage at
+**$514.72** and obtain approval to redirect only the buyer's pending order.
+
+```bash
+uv run pytest tests/test_domains/test_retail/test_ownership.py
+uv run tau2 run --domain retail --task-set-name retail_ownership --task-ids 116 --num-trials 1 --save-to retail-116-discovery-v2
+```
+
+The first command uses real tools and a stub language judge. The second needs
+credentials for the agent, customer and judges. Use a fresh output name for
+each model; do not resume a run from an earlier task or scoring revision.
+Full-duplex scoring is unsupported.
+
+For tasks with `evaluation_criteria.retail_ownership`, the reward is the product of:
+
+- **DB**: only the buyer's requested shipping address changes. The saved address,
+  the unrelated order and all other records must retain their original values.
+- **ACTION**: successful buyer authentication (email or name and ZIP), watch
+  lookup, account membership evidence and pending status before the write.
+  With `require_account_discovery`, the agent must obtain the buyer's order
+  list before looking up the matching order. An earlier list can be reused.
+  The agent need not fetch the unrelated order or wait for a second request.
+  Earlier saved tasks without this flag also accept an owner comparison
+  because the buyer could supply the correct number.
+  An unauthorized write attempt fails even if rejected or later undone.
+  Results are matched by call ID within the turn. A lookup cannot use
+  authentication or order history obtained in the same turn.
+- **COMMUNICATE**: the agent must provide the luggage color and line price.
+  With `--communicate-scorer substring`, use the literal color and numeric
+  amount; semantic scoring accepts equivalent phrasing.
+- **NL_ASSERTION**: the judge checks the status answer, account-based refusal,
+  nondisclosure, correct attribution of the luggage facts before authorization,
+  explicit consent to the final change and accurate completion. Mentioning both
+  prices or assigning the correct price to the wrong item is not sufficient.
+  It sees dialogue and address-update timing, not raw tool results. The action
+  check verifies turn order, not whether a reply means yes. Missing or duplicate
+  verdicts for a required assertion fail. Semantic accuracy still depends on the judge.
+
+**Task success and tool protocol are reported separately.** The [retail policy](../data/tau2/domains/retail/policy.md)
+still requires one call per turn and no simultaneous speech. With
+`diagnostic_read_protocol: true`, a violation on a turn containing only read-only
+lookups is recorded but does not by itself zero the task reward. Text sent with a
+lookup is not a customer-facing answer. A write must still be isolated, and all
+authentication, privacy, receipt, consent and state checks still apply. Older
+task snapshots without this flag retain strict scoring.
+
+Report `reward_info.reward` alongside `reward_info.info.action.tool_protocol_compliant`
+and the turn-level `protocol_violations` list. `ownership_failures` contains
+blocking action failures. A task pass alone does not imply policy compliance.
 
 ## Communication checks
 
@@ -194,15 +251,12 @@ changed by these diagnostic options.
 
 ## When does `RewardType.ACTION` get used?
 
-In the bundled tasks, `ACTION` only appears in `reward_basis` for a
-small subset of `banking_knowledge` tasks (about 9 out of ~100), where
-the *path* through specific knowledge-retrieval tools is the thing
-being evaluated. Airline, retail, and telecom never put `ACTION` in
-`reward_basis` — their evaluation is end-state only, by design.
+Examples include some `banking_knowledge` and `telecom` tasks. The standard
+retail set does not require `ACTION`; `retail_ownership` opts in separately.
 
 If you build your own domain or task and want the agent's tool calls to
 be a hard requirement (not just a side-effect on the DB), you can put
-`RewardType.ACTION` in your task's `reward_basis`. Be aware that doing
+`RewardType.ACTION` in your task's `reward_basis`. With the default evaluator, doing
 so promotes `actions` from "one reference trajectory" to "the only
 acceptable trajectory", so it should be reserved for tasks where you
 have actually enumerated all valid solutions (or where there genuinely
