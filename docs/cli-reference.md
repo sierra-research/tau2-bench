@@ -738,7 +738,7 @@ usage: tau2 run [-h] [--communicate-scorer {semantic,substring}]
                 [--max-retries MAX_RETRIES] [--retry-delay RETRY_DELAY]
                 [--enforce-communication-protocol] [--user-persona USER_PERSONA]
                 [--audio-native]
-                [--audio-native-provider {openai,openai_live,gemini,xai,nova,qwen,avartha_pipecat,phonic,livekit,launa}]
+                [--audio-native-provider {openai,openai_live,gemini,xai,nova,qwen,avartha_pipecat,phonic,apriel,smallest,digiself,livekit,launa}]
                 [--cascaded-config CASCADED_CONFIG]
                 [--audio-native-model AUDIO_NATIVE_MODEL]
                 [--avartha-base-url AVARTHA_BASE_URL] [--live-config LIVE_CONFIG]
@@ -890,7 +890,7 @@ options:
   --audio-native        Enable audio-native mode using DiscreteTimeAudioNativeAgent
                         with VoiceStreamingUserSimulator. This enables full-duplex
                         voice simulation using audio native APIs.
-  --audio-native-provider {openai,openai_live,gemini,xai,nova,qwen,avartha_pipecat,phonic,livekit,launa}
+  --audio-native-provider {openai,openai_live,gemini,xai,nova,qwen,avartha_pipecat,phonic,apriel,smallest,digiself,livekit,launa}
                         Audio native API provider. Default is 'openai'.
   --cascaded-config CASCADED_CONFIG
                         Cascaded config preset name for livekit provider. Available
@@ -910,9 +910,9 @@ options:
                         and optional frontend_prompt/backend_prompt overrides.
   --realtime-generation, --no-realtime-generation
                         Run user LLM/TTS generation without blocking audio ticks.
-                        Defaults to enabled for openai_live and avartha_pipecat and
-                        disabled for other providers. Use --no-realtime-generation to
-                        disable.
+                        Defaults to enabled for openai_live, avartha_pipecat and
+                        digiself and disabled for other providers. Use --no-realtime-
+                        generation to disable.
   --reasoning-effort {minimal,low,medium,high,xhigh}
                         Reasoning effort for thinking models. Only applies to
                         providers that support it (e.g. OpenAI).
@@ -1018,7 +1018,7 @@ usage: tau2 run-pass3 [-h] [--communicate-scorer {semantic,substring}]
                       [--max-retries MAX_RETRIES] [--retry-delay RETRY_DELAY]
                       [--enforce-communication-protocol] [--user-persona USER_PERSONA]
                       [--audio-native]
-                      [--audio-native-provider {openai,openai_live,gemini,xai,nova,qwen,avartha_pipecat,phonic,livekit,launa}]
+                      [--audio-native-provider {openai,openai_live,gemini,xai,nova,qwen,avartha_pipecat,phonic,apriel,smallest,digiself,livekit,launa}]
                       [--cascaded-config CASCADED_CONFIG]
                       [--audio-native-model AUDIO_NATIVE_MODEL]
                       [--avartha-base-url AVARTHA_BASE_URL]
@@ -1174,7 +1174,7 @@ options:
   --audio-native        Enable audio-native mode using DiscreteTimeAudioNativeAgent
                         with VoiceStreamingUserSimulator. This enables full-duplex
                         voice simulation using audio native APIs.
-  --audio-native-provider {openai,openai_live,gemini,xai,nova,qwen,avartha_pipecat,phonic,livekit,launa}
+  --audio-native-provider {openai,openai_live,gemini,xai,nova,qwen,avartha_pipecat,phonic,apriel,smallest,digiself,livekit,launa}
                         Audio native API provider. Default is 'openai'.
   --cascaded-config CASCADED_CONFIG
                         Cascaded config preset name for livekit provider. Available
@@ -1194,9 +1194,9 @@ options:
                         and optional frontend_prompt/backend_prompt overrides.
   --realtime-generation, --no-realtime-generation
                         Run user LLM/TTS generation without blocking audio ticks.
-                        Defaults to enabled for openai_live and avartha_pipecat and
-                        disabled for other providers. Use --no-realtime-generation to
-                        disable.
+                        Defaults to enabled for openai_live, avartha_pipecat and
+                        digiself and disabled for other providers. Use --no-realtime-
+                        generation to disable.
   --reasoning-effort {minimal,low,medium,high,xhigh}
                         Reasoning effort for thinking models. Only applies to
                         providers that support it (e.g. OpenAI).
