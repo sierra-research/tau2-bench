@@ -36,6 +36,7 @@ class AudioDeltaEvent(BaseRealtimeEvent):
 
 class AudioDoneEvent(BaseRealtimeEvent):
     type: Literal["response.output_audio.done"]
+    response_id: Optional[str] = Field(default=None, exclude=True)
     item_id: Optional[str] = None
 
 
@@ -68,6 +69,7 @@ class FunctionCallArgumentsDoneEvent(BaseRealtimeEvent):
 
 class OutputItemAddedEvent(BaseRealtimeEvent):
     type: Literal["response.output_item.added"]
+    response_id: Optional[str] = Field(default=None, exclude=True)
     item_id: Optional[str] = None
     item_type: Optional[str] = None
     role: Optional[str] = None
@@ -272,6 +274,7 @@ def _extract_event_fields(event_type: str, raw_data: dict) -> dict:
             {
                 "item_id": item.get("id"),
                 "item_type": item.get("type"),
+                "response_id": raw_data.get("response_id"),
                 "role": item.get("role"),
                 "name": item.get("name"),
                 "call_id": item.get("call_id"),

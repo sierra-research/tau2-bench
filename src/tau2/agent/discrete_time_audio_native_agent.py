@@ -558,7 +558,7 @@ class DiscreteTimeAudioNativeAgent(FullDuplexAgent[DiscreteTimeAgentState]):
 
         # Create response message
         response = self._create_response(tick_result, tool_calls)
-        apply_transcript_revisions(state.ticks, response, "self_chunk")
+        apply_transcript_revisions(state.ticks, response, "self_chunk", state.messages)
 
         # Update speech timing
         if response.contains_speech or response.is_tool_call():

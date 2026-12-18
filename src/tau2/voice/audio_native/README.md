@@ -76,17 +76,25 @@ This input timestamp includes the configured VAD prefix. It cannot undo
 playback from earlier ticks. A timed onset protects the current tick's
 audible prefix even if a closed item ends exactly at the onset. A
 cancellation without a timestamp still drops later queued audio for
-that response. A known open audio item can also be stopped between
-packets, even if its playback queue is momentarily empty.
+that response. A speech onset also stops the open audio streams of
+concurrent responses, even between packets when their queues are empty.
+The first known response ID owns an item. An audio end seals the media
+but still allows trailing text. The first terminal response status closes
+the response. Repeated terminal events remain visible in the event log
+without changing playback or recording usage again.
 Within one tick a matching `speech_stopped` permits a second cut for a
 different input item with a later onset. The adapter remembers accepted
 input item IDs even when nothing needed truncation. Repeating that ID
 cannot cut a replacement response in this tick or the next.
 
 Playback, the speech flag and proportional text use the same unpadded
-audio. For each item, the adapter records a new span when both audio and
-text have advanced at the end of a batch. A delta on just one channel waits
-for the other. An explicit `completed` status on the output item or its
+audio. Silence padding uses the session encoding and does not count toward
+the duration reported to the server. For each item, the adapter records a
+new span when both audio and text have advanced. Once playback reaches
+unpaired audio, a text-only batch may include words for audio still in
+flight. The adapter waits for more audio, a media end or confirmation.
+This can delay text or leave it out if the stream stops without further
+evidence. An explicit `completed` status on the output item or its
 response can confirm the remaining text. The event name alone is
 insufficient because a cancelled response also emits terminal events.
 See the [Realtime server event reference](https://developers.openai.com/api/reference/resources/realtime/server-events/).
@@ -136,7 +144,9 @@ item or an unsuccessful response alone cannot supply a correction.
 
 Launa uses a service-wide cancellation. When a timed onset already
 protected the audible prefix, its interruption notification discards only
-subsequent audio, including when the earlier queue fit exactly.
+subsequent audio. An item that finished exactly at the onset keeps its
+text on the last audible tick. Launa can supply its own final transcript
+without a separate OpenAI completion status.
 
 Timing within a span is still an estimate without word timestamps. The
 caller's turn-taking thresholds are unchanged.

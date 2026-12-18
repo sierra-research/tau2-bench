@@ -17,6 +17,7 @@ from tau2.agent.discrete_time_audio_native_agent import (
     DiscreteTimeAudioNativeAgent,
     create_discrete_time_audio_native_agent,
 )
+from tau2.data_model.audio import AudioFormat
 from tau2.data_model.message import UserMessage
 from tau2.data_model.run_config import AudioNativeConfig
 from tau2.orchestrator.full_duplex_orchestrator import FullDuplexOrchestrator
@@ -70,14 +71,14 @@ def done(status="cancelled", response="r1", usage=None):
     )
 
 
-def play(*batches, vad=None, tick_ms=TICK_MS):
+def play(*batches, vad=None, tick_ms=TICK_MS, audio_format=None):
     """Deliver one event batch per tick and capture outgoing WebSocket messages."""
     provider = OpenAIRealtimeProvider(api_key="test-only")
     ws = provider.ws = AsyncMock(state=State.OPEN)
     ws.recv.return_value = '{"type":"session.updated"}'
     provider.receive_events_for_duration = AsyncMock(side_effect=batches)
     adapter = DiscreteTimeOpenAIAdapter(
-        tick_ms, provider=provider, send_audio_instant=True
+        tick_ms, provider=provider, send_audio_instant=True, audio_format=audio_format
     )
     try:
         adapter.connect("Test", [], vad_config=vad)
@@ -88,6 +89,52 @@ def play(*batches, vad=None, tick_ms=TICK_MS):
     turn = messages[0]["session"]["audio"]["input"]["turn_detection"]
     cuts = [m for m in messages if m["type"] == "conversation.item.truncate"]
     return ticks, turn, cuts
+
+
+@pytest.mark.parametrize(
+    "encoding,rate,silence",
+    [("ulaw", 8000, b"\x7f"), ("alaw", 8000, b"\xd5"), ("pcm_s16le", 24000, b"\x00")],
+)
+def test_interrupted_playback_pads_with_silence_in_the_session_format(
+    encoding, rate, silence
+):
+    fmt = AudioFormat(encoding=encoding, sample_rate=rate)
+    half = fmt.bytes_per_second // 100
+    ticks, _, cuts = play(
+        [audio(b"A" * (half * 2)), transcript("AB"), speech(10)],
+        [],
+        audio_format=fmt,
+    )
+    assert [m["audio_end_ms"] for m in cuts] == [10]
+    assert ticks[0].agent_audio_bytes == half
+    assert ticks[0].get_played_agent_audio() == b"A" * half + silence * half
+    assert ticks[1].get_played_agent_audio() == silence * (half * 2)
+
+
+def test_failed_session_update_closes_owned_socket_before_reconnect(monkeypatch):
+    first = AsyncMock(state=State.OPEN)
+    first.recv.side_effect = [
+        '{"type":"session.created","session":{"id":"old"}}',
+        '{"type":"error","error":{"message":"bad config"}}',
+    ]
+    second = AsyncMock(state=State.OPEN)
+    second.recv.side_effect = [
+        '{"type":"session.created","session":{"id":"new"}}',
+        '{"type":"session.updated"}',
+    ]
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only")
+    monkeypatch.setattr("websockets.connect", AsyncMock(side_effect=[first, second]))
+    adapter = DiscreteTimeOpenAIAdapter(TICK_MS)
+    try:
+        with pytest.raises(RuntimeError, match="bad config"):
+            adapter.connect("Test", [])
+        assert not adapter.is_connected
+        first.close.assert_awaited_once()
+        adapter.connect("Test", [], OpenAIVADConfig(interrupt_response=False))
+        assert adapter.provider.session_id == "new"
+    finally:
+        adapter.disconnect()
+    second.close.assert_awaited_once()
 
 
 def test_default_still_interrupts_immediately_and_does_not_truncate_twice():
@@ -384,12 +431,18 @@ def test_late_completion_reaches_the_caller_and_saved_trajectory_once():
         call.step()
         call.step()
         original = call.get_trajectory()
+        original_messages = list(call.agent_state.messages)
         call.step()
         # The caller processes the preceding assistant tick.
         assert history_text(call.user_state) == ["AB"]
         call.step()
         assert history_text(call.user_state) == ["ABCD"]
         assert history_text(call.agent_state) == ["ABCD"]
+        assert [m.content for m in call.agent_state.messages if m.content] == [
+            "A",
+            "BCD",
+        ]
+        assert [m.content for m in original_messages if m.content] == ["A", "B"]
         saved = call.get_trajectory()
         assert [m.content for m in speech_messages(saved) if m.content] == ["ABCD"]
         assert original[2].agent_chunk.content == "B"
@@ -1579,4 +1632,208 @@ def test_closed_response_rejects_new_items_but_not_replacement_audio():
     assert b"".join(t.agent_audio_data for t in ticks) == b"B" * len(FRAME)
     assert sum(t.truncated_audio_bytes for t in ticks) == len(FRAME)
     assert history_text(as_caller(ticks)[0]) == ["ok"]
+    assert not cuts
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_concurrent_audio_gap_cannot_resume_after_a_different_response(closed):
+    # A is between packets. B either finishes exactly at the onset or
+    # is cut halfway through it. Neither case should let A resume.
+    b = audio(b"B" * 80, "r2", "a2")
+    stop = [done("completed", "r2"), speech(30)] if closed else [speech(25)]
+    ticks, _, cuts = play(
+        [audio(FRAME)], [b, *stop], [audio(FRAME), audio(b"C" * 160, "r3", "a3")], []
+    )
+    assert [t.agent_audio_data for t in ticks] == [
+        FRAME,
+        b"B" * (80 if closed else 40),
+        b"C" * 160,
+        b"",
+    ]
+    assert sorted((c["item_id"], c["audio_end_ms"]) for c in cuts) == (
+        [("a1", 20)] if closed else [("a1", 20), ("a2", 5)]
+    )
+
+
+@pytest.mark.parametrize("status", ["completed", "incomplete"])
+def test_terminal_item_without_audio_cannot_be_reopened(status):
+    declared = parse_realtime_event(
+        {
+            "type": "response.content_part.added",
+            "response_id": "r1",
+            "item_id": "a1",
+            "part": {"type": "audio"},
+        }
+    )
+    ticks, _, cuts = play(
+        [audio(b""), item_end(status)],
+        [declared, audio(FRAME), transcript("late")],
+        [speech(40), audio(FRAME, "r2", "a2")],
+    )
+    assert not cuts
+    assert ticks[1].truncated_audio_bytes == len(FRAME)
+    assert [t.agent_audio_data for t in ticks] == [b"", b"", FRAME]
+
+
+@pytest.mark.parametrize("prior_span", [False, True])
+@pytest.mark.parametrize("text_in_cut", [False, True])
+def test_text_after_an_unpaired_playback_gap_cannot_reveal_future_media(
+    prior_span, text_in_cut
+):
+    # Only the receive boundary moves. Text already in flight at the onset
+    # describes both the previously received audio and the last unheard 40 ms.
+    prefix = [[audio(FRAME), transcript("AB")]] if prior_span else []
+    words = transcript("CDEFGHIJKL" if prior_span else "ABCDEFGHIJ")
+    onset = 70 if prior_span else 50
+    end = parse_realtime_event(
+        {"type": "response.output_audio.done", "item_id": "a1", "response_id": "r1"}
+    )
+    ticks, _, cuts = play(
+        *prefix,
+        [audio(FRAME * 3)],
+        [] if text_in_cut else [words],
+        ([words] if text_in_cut else []) + [turn("u1", onset)],
+        [audio(FRAME * 2), end, item_end(), done("completed")],
+        [],
+    )
+    assert [c["audio_end_ms"] for c in cuts] == [onset]
+    assert sum(t.agent_audio_bytes for t in ticks) == 8 * onset
+    assert sum(t.truncated_audio_bytes for t in ticks) == 400
+    assert history_text(as_caller(ticks[:-2])[0]) == (["AB"] if prior_span else [])
+    assert history_text(as_caller(ticks)[0]) == ["ABCDEFG" if prior_span else "ABCDE"]
+
+
+@pytest.mark.parametrize("text_in_cut", [False, True])
+def test_unpaired_audio_can_wait_behind_a_different_item(text_in_cut):
+    words = transcript("ABCDEFGHIJ")
+    ticks, _, cuts = play(
+        [
+            audio(FRAME, "r0", "a0"),
+            transcript("Z", "r0", "a0"),
+            done("completed", "r0"),
+            audio(FRAME * 3),
+        ],
+        [] if text_in_cut else [words],
+        ([words] if text_in_cut else []) + [speech(50)],
+        [audio(FRAME * 2), item_end(), done("completed")],
+    )
+    assert [(m["item_id"], m["audio_end_ms"]) for m in cuts] == [("a1", 30)]
+    assert history_text(as_caller(ticks)[0]) == ["ZABC"]
+
+
+@pytest.mark.parametrize("reconnect", [False, True])
+def test_failed_truncate_preserves_sent_audio_clock_only_in_current_session(reconnect):
+    provider = OpenAIRealtimeProvider(api_key="test-only")
+    provider.ws = AsyncMock(state=State.OPEN)
+    provider.ws.recv.return_value = '{"type":"session.updated"}'
+    # The first tick's input was already sent when the truncate failed.
+    # In either session, interrupt the replacement 10 ms into its first tick.
+    origin = 0 if reconnect else TICK_MS
+    provider.receive_events_for_duration = AsyncMock(
+        side_effect=[
+            [audio(FRAME), done()],
+            [
+                audio(FRAME * 2, "r2", "a2"),
+                transcript("ABCD", "r2", "a2"),
+                speech(origin + 10),
+            ],
+            [],
+        ]
+    )
+    provider.truncate_item = AsyncMock(side_effect=[OSError("send failed"), None])
+    adapter = DiscreteTimeOpenAIAdapter(
+        TICK_MS, provider=provider, send_audio_instant=True
+    )
+    try:
+        adapter.connect("Test", [])
+        with pytest.raises(OSError, match="send failed"):
+            adapter.run_tick(FRAME)
+        if reconnect:
+            adapter.disconnect()
+            adapter.connect("Test", [])
+        tick = adapter.run_tick(FRAME)
+        following = adapter.run_tick(FRAME)
+    finally:
+        adapter.disconnect()
+    assert tick.cumulative_user_audio_at_tick_start_ms == origin
+    assert tick.agent_audio_data == FRAME[:80]
+    assert tick.proportional_transcript == "A"
+    assert provider.truncate_item.await_args.kwargs == {
+        "item_id": "a2",
+        "content_index": 0,
+        "audio_end_ms": 10,
+    }
+    assert following.cumulative_user_audio_at_tick_start_ms == origin + TICK_MS
+
+
+@pytest.mark.parametrize("second", ["completed", "cancelled"])
+@pytest.mark.parametrize("same_tick", [True, False])
+def test_repeated_response_end_cannot_charge_again_or_drop_playback(second, same_tick):
+    first = [
+        audio(FRAME * 3),
+        transcript("ABC"),
+        done("completed", usage={"output_tokens": 9}),
+    ]
+    again = [done(second, usage={"output_tokens": 9})]
+    ticks, _, cuts = play(
+        first + (again if same_tick else []), [] if same_tick else again, []
+    )
+    assert [t.agent_audio_bytes for t in ticks] == [160, 160, 160]
+    assert [r.output_tokens for t in ticks for r in t.usage_records] == [9]
+    assert history_text(as_caller(ticks)[0]) == ["ABC"]
+    assert not cuts
+
+
+def test_item_declaration_scopes_deltas_and_rejects_conflicting_owners():
+    added = parse_realtime_event(
+        {
+            "type": "response.output_item.added",
+            "response_id": "r1",
+            "item": {"id": "a1", "type": "message", "role": "assistant"},
+        }
+    )
+    ticks, _, cuts = play(
+        [added, audio(FRAME * 3, response=None), transcript("ABC", response=None)],
+        [
+            transcript("wrong", "r2"),
+            audio(FRAME, "r2"),
+            done(),
+            audio(b"B" * 160, "r2", "a2"),
+            transcript("ok", "r2", "a2"),
+        ],
+        [],
+    )
+    assert [t.agent_audio_data for t in ticks] == [FRAME, b"B" * 160, b""]
+    assert [t.proportional_transcript for t in ticks] == ["A", "ok", ""]
+    assert ticks[1].truncated_audio_bytes == 3 * len(FRAME)
+    assert [(c["item_id"], c["audio_end_ms"]) for c in cuts] == [("a1", 20)]
+
+
+@pytest.mark.parametrize("owner,late", [("r2", False), ("r1", True)])
+def test_media_end_cannot_change_another_or_already_closed_item(owner, late):
+    end = parse_realtime_event(
+        {"type": "response.output_audio.done", "item_id": "a1", "response_id": owner}
+    )
+    ticks, _, _ = play(
+        [audio(FRAME * 2), transcript("AB")],
+        [transcript("CD"), speech(30)],
+        ([] if late else [end]) + [item_end(), done("completed")],
+        [end] if late else [],
+    )
+    assert history_text(as_caller(ticks)[0]) == ["AB"]
+    assert not any(t.transcript_revisions for t in ticks)
+
+
+def test_closed_audio_can_still_receive_transcript_but_no_more_sound():
+    end = parse_realtime_event(
+        {"type": "response.output_audio.done", "item_id": "a1", "response_id": "r1"}
+    )
+    ticks, _, cuts = play(
+        [audio(FRAME), end],
+        [audio(FRAME), transcript("AB"), item_end(), done("completed")],
+        [],
+    )
+    assert [t.agent_audio_data for t in ticks] == [FRAME, b"", b""]
+    assert ticks[1].truncated_audio_bytes == len(FRAME)
+    assert history_text(as_caller(ticks)[0]) == ["AB"]
     assert not cuts

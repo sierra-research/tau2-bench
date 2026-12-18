@@ -47,6 +47,7 @@ from tau2.voice.audio_native.openai.events import (
     AudioTranscriptDoneEvent,
     ContentPartAddedEvent,
     FunctionCallArgumentsDoneEvent,
+    OutputItemAddedEvent,
     OutputItemDoneEvent,
     ResponseDoneEvent,
     SpeechStartedEvent,
@@ -145,6 +146,17 @@ class _RealtimeTranscript(UtteranceTranscript):
         """
         audio, chars = self._bounds[-1]
         end = len(self.transcript_received)
+        # Once playback reaches an unpaired span, text alone could expose
+        # words for media still in flight. This includes the first span of
+        # an item queued behind another. While a previous paired span is
+        # still playing, continue to pair the next span in the backlog.
+        pending_text = (
+            self.audio_bytes_received > audio
+            and self.audio_bytes_played >= audio
+            and self.audio_bytes_received == self._prior_audio_end
+            and not self.audio_ended
+            and not self.confirmed
+        )
         self._prior_audio_end = self.audio_bytes_received
         self._prior_text_end = end
         if self._cut_text_end is not None and not self.audio_ended:
@@ -152,7 +164,7 @@ class _RealtimeTranscript(UtteranceTranscript):
 
         # After the onset, accumulate without pairing until confirmation.
         # This includes the part of the cut batch after speech_started.
-        if stopped and not self.confirmed:
+        if pending_text or (stopped and not self.confirmed):
             return None
         if end > chars:
             if self.audio_bytes_received > audio:
@@ -238,6 +250,8 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
         self._connected = False
         self._interrupt_response = True
         self._response_by_item: dict[str, str] = {}
+        # Concurrent responses can each be between audio packets.
+        self._open_audio_by_response: dict[str, str] = {}
         self._stopped_responses: set[str] = set()
         # A local cut may still need late media to estimate played text.
         # A terminal response, in contrast, cannot produce any more media.
@@ -297,7 +311,9 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
             )
         except Exception as e:
             logger.error(f"Failed to connect to OpenAI Realtime API: {e}")
-            self._bg_loop.stop()
+            # An unsuccessful session.update can leave an open WebSocket
+            # attached to this loop. Release it before a later connect().
+            self.disconnect()
             raise RuntimeError(f"Failed to connect to OpenAI Realtime API: {e}") from e
 
     async def _async_connect(self, system_prompt, tools, vad_config, modality) -> None:
@@ -316,6 +332,7 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
         super().clear_buffers()
         self._current_item_id = None
         self._response_by_item.clear()
+        self._open_audio_by_response.clear()
         self._stopped_responses.clear()
         self._closed_responses.clear()
         self._truncated_items.clear()
@@ -325,7 +342,7 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
         self._timed_prefix_chunks = 0
 
     def disconnect(self) -> None:
-        if not self._connected:
+        if not self._connected and not self._bg_loop.is_running:
             return
 
         if self._bg_loop.is_running:
@@ -336,6 +353,8 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
                 )
             except Exception as e:
                 logger.warning(f"Error during disconnect: {e}")
+                if self._owns_provider:
+                    self._provider = None
 
         self._bg_loop.stop()
         self._connected = False
@@ -411,12 +430,23 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
         self._cut_turn_stopped = False
         updated: set[str] = set()
         for event in events:
+            # Keep the wire event for diagnostics, but never charge a response
+            # twice or let a second terminal event cancel completed playback.
+            if (
+                isinstance(event, ResponseDoneEvent)
+                and event.response_id in self._closed_responses
+            ):
+                result.events.append(event)
+                continue
             await self._process_event(result, event)
             if item_id := getattr(event, "item_id", None):
                 updated.add(item_id)
-            if isinstance(event, ResponseDoneEvent) and event.response_id:
-                if event.status in ("completed", "cancelled", "failed", "incomplete"):
-                    self._closed_responses.add(event.response_id)
+            if (
+                isinstance(event, ResponseDoneEvent)
+                and event.response_id
+                and event.status in ("completed", "cancelled", "failed", "incomplete")
+            ):
+                self._closed_responses.add(event.response_id)
                 # An explicit item outcome applies only to that item. Process
                 # it before closing the response, even in a single batch.
                 for key, owner in self._response_by_item.items():
@@ -427,8 +457,6 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
                     if (
                         isinstance(tracker, _RealtimeTranscript)
                         and tracker.response_status is None
-                        and event.status
-                        in ("completed", "cancelled", "failed", "incomplete")
                     ):
                         tracker.finish_item(event.item_statuses.get(key))
                         tracker.response_status = event.status
@@ -450,11 +478,19 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
             utterance = self._utterance_transcripts.get(item_id)
             earlier = utterance.audio_bytes_played if utterance else 0
             played_bytes = earlier + played_this_tick
-            await self.provider.truncate_item(
-                item_id=item_id,
-                content_index=0,
-                audio_end_ms=played_bytes * 1000 // self.audio_format.bytes_per_second,
-            )
+            try:
+                await self.provider.truncate_item(
+                    item_id=item_id,
+                    content_index=0,
+                    audio_end_ms=played_bytes
+                    * 1000
+                    // self.audio_format.bytes_per_second,
+                )
+            except (Exception, asyncio.CancelledError):
+                # Input was sent in full before any truncate. The failed tick
+                # skips normal clock advancement, but the server clock did not.
+                self._cumulative_user_audio_ms += int(result.audio_sent_duration_ms)
+                raise
 
     def _interrupt_on_speech(
         self, result: TickResult, event: SpeechStartedEvent
@@ -480,6 +516,7 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
         # A live part at the same boundary can still send more audio.
         if (
             not self._current_item_id
+            and not self._open_audio_by_response
             and result.agent_audio_bytes <= result.interruption_offset_bytes
         ):
             self._timed_prefix_chunks = len(result.agent_audio_chunks)
@@ -487,10 +524,15 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
         queued = audio_bytes_by_item(result.agent_audio_chunks)
         # A live audio part can be between packets or still awaiting its
         # first packet. It may also be queued behind another item.
-        active = self._current_item_id
-        if active:
-            queued.setdefault(active, 0)
-        last_item_id = active or result.agent_audio_chunks[-1][1]
+        active = dict.fromkeys(self._open_audio_by_response.values())
+        if self._current_item_id:
+            active[self._current_item_id] = None
+        for item_id in active:
+            queued.setdefault(item_id, 0)
+        last_item_id = (
+            next(reversed(active)) if active else result.agent_audio_chunks[-1][1]
+        )
+        self._open_audio_by_response.clear()
         self._current_item_id = None
         result.truncate_agent_audio(
             item_id=last_item_id,
@@ -505,7 +547,7 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
                 continue
             played = kept.get(item_id, 0)
             # An onset at the end of the queued data still stops a live stream.
-            if played < count or item_id == active:
+            if played < count or item_id in active:
                 self._mark_cut(item_id, played)
                 if response_id := self._response_by_item.get(item_id):
                     self._stopped_responses.add(response_id)
@@ -540,6 +582,30 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
             result.was_truncated = True
             result.truncation_applied = True
 
+    def _accept_item_event(
+        self, item_id: str | None, response_id: str | None, *, audio: bool = False
+    ) -> bool:
+        """Bind the first known owner and respect distinct media and item ends."""
+        if response_id in self._closed_responses:
+            return False
+        if not item_id:
+            return True
+        owner = self._response_by_item.get(item_id)
+        if owner in self._closed_responses or (
+            owner and response_id and owner != response_id
+        ):
+            return False
+        existing = self._utterance_transcripts.get(item_id)
+        if isinstance(existing, _RealtimeTranscript) and (
+            existing.item_status is not None
+            or existing.response_status is not None
+            or (audio and existing.audio_ended)
+        ):
+            return False
+        if response_id and not owner:
+            self._response_by_item[item_id] = response_id
+        return True
+
     async def _process_event(self, result: TickResult, event: Any) -> None:
         """Process an OpenAI Realtime event."""
         result.events.append(event)
@@ -555,22 +621,14 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
                 return
             item_id = event.item_id
             response_id = event.response_id
-            existing = self._utterance_transcripts.get(item_id) if item_id else None
-            if item_id and not response_id:
-                response_id = self._response_by_item.get(item_id)
-            if response_id in self._closed_responses or (
-                isinstance(existing, _RealtimeTranscript)
-                and (
-                    existing.item_status is not None
-                    or existing.response_status is not None
-                )
+            if not self._accept_item_event(
+                item_id, response_id, audio=decoded is not None
             ):
-                # Preserve queued audio but never extend a closed stream.
                 if decoded:
                     result.truncated_audio_bytes += len(decoded)
                 return
-            if item_id and response_id:
-                self._response_by_item[item_id] = response_id
+            if item_id and not response_id:
+                response_id = self._response_by_item.get(item_id)
             stopped = (
                 response_id in self._stopped_responses
                 or item_id in self._truncated_items
@@ -583,6 +641,8 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
                     result.skip_item_id = None
                     result.agent_audio_chunks.append((decoded, item_id))
                     self._current_item_id = item_id
+                    if response_id and item_id:
+                        self._open_audio_by_response[response_id] = item_id
 
             # Unplayed media may refine the denominator on confirmation,
             # but cannot create a new playback interval after the cut.
@@ -610,17 +670,26 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
             else:
                 tracker.add_transcript(event.delta)
 
+        elif isinstance(event, OutputItemAddedEvent):
+            # Bind an item even if later deltas omit the response ID. Wait for
+            # an audio part before treating the item as active playback.
+            self._accept_item_event(event.item_id, event.response_id)
+
         elif isinstance(event, ContentPartAddedEvent):
             if (
                 event.part_type in {"audio", "output_audio"}
                 and event.item_id
                 and event.item_id not in self._truncated_items
-                and event.response_id not in self._closed_responses
-                and event.response_id not in self._stopped_responses
+                and self._accept_item_event(
+                    event.item_id, event.response_id, audio=True
+                )
             ):
+                owner = self._response_by_item.get(event.item_id)
+                if owner in self._stopped_responses:
+                    return
                 self._current_item_id = event.item_id
-                if event.response_id:
-                    self._response_by_item[event.item_id] = event.response_id
+                if owner:
+                    self._open_audio_by_response[owner] = event.item_id
 
         elif isinstance(event, SpeechStartedEvent):
             logger.debug(f"Speech started detected at {event.audio_start_ms}ms")
@@ -650,17 +719,22 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
                 logger.debug(f"Tool call detected: {event.name}({event.call_id})")
 
         elif isinstance(event, (AudioDoneEvent, OutputItemDoneEvent)):
-            if (
-                isinstance(event, OutputItemDoneEvent)
-                and event.item_id
-                and event.response_id
+            if not event.item_id or not self._accept_item_event(
+                event.item_id, event.response_id
             ):
-                owner = self._response_by_item.setdefault(
-                    event.item_id, event.response_id
-                )
-                if owner != event.response_id:
-                    return
+                return
             tracker = self._utterance_transcripts.get(event.item_id)
+            # A terminal item can precede its first nonempty audio delta.
+            if (
+                tracker is None
+                and event.item_id
+                and (
+                    isinstance(event, AudioDoneEvent)
+                    or (event.item or {}).get("status") in ("completed", "incomplete")
+                )
+            ):
+                tracker = _RealtimeTranscript(item_id=event.item_id)
+                self._utterance_transcripts[event.item_id] = tracker
             if isinstance(tracker, _RealtimeTranscript):
                 if isinstance(event, AudioDoneEvent):
                     tracker.audio_ended = True
@@ -668,6 +742,9 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
                     tracker.finish_item((event.item or {}).get("status"))
             if event.item_id == self._current_item_id:
                 self._current_item_id = None
+            owner = self._response_by_item.get(event.item_id)
+            if owner and self._open_audio_by_response.get(owner) == event.item_id:
+                del self._open_audio_by_response[owner]
             logger.debug(f"Audio done for item {event.item_id}")
 
         elif isinstance(event, AudioTranscriptDoneEvent):
@@ -675,8 +752,11 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
 
         elif isinstance(event, ResponseDoneEvent):
             logger.debug("Response done")
+            if event.response_id:
+                self._open_audio_by_response.pop(event.response_id, None)
             if (
-                self._current_item_id
+                event.response_id
+                and self._current_item_id
                 and self._response_by_item.get(self._current_item_id)
                 == event.response_id
             ):

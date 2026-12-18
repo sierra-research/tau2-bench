@@ -22,7 +22,7 @@ from tau2.config import (
     TELEPHONY_ULAW_SILENCE,
     resolve_audio_native_model,
 )
-from tau2.data_model.audio import TELEPHONY_AUDIO_FORMAT, AudioFormat
+from tau2.data_model.audio import TELEPHONY_AUDIO_FORMAT, AudioEncoding, AudioFormat
 from tau2.data_model.usage import UsageRecord
 from tau2.environment.tool import Tool
 from tau2.voice.audio_native.tick_result import (
@@ -92,6 +92,12 @@ class DiscreteTimeAdapter(ABC):
 
         self.tick_duration_ms = tick_duration_ms
         self.audio_format = audio_format or TELEPHONY_AUDIO_FORMAT
+        # Padding repeats a single byte. Both bytes of a silent PCM16
+        # sample are zero, whereas G.711 uses encoding-specific values.
+        self._silence_byte = {
+            AudioEncoding.PCM_S16LE: b"\x00",
+            AudioEncoding.ALAW: b"\xd5",
+        }.get(self.audio_format.encoding, TELEPHONY_ULAW_SILENCE)
         self.bytes_per_tick = int(
             self.audio_format.bytes_per_second * tick_duration_ms / 1000
         )
@@ -258,7 +264,7 @@ class DiscreteTimeAdapter(ABC):
             cumulative_user_audio_at_tick_start_ms=self._cumulative_user_audio_ms,
             bytes_per_tick=self.bytes_per_tick,
             bytes_per_second=self.audio_format.bytes_per_second,
-            silence_byte=TELEPHONY_ULAW_SILENCE,
+            silence_byte=self._silence_byte,
         )
 
         # 3. Prepend buffered audio from previous tick

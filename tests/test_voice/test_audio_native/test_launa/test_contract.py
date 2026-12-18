@@ -391,6 +391,80 @@ class TestProviderAudioReceive(LaunaTestCase):
             [t.proportional_transcript for t in ticks], ["", "A", "B", "C", "D"]
         )
 
+    async def test_cancel_preserves_transcript_of_audio_that_fit_before_onset(self):
+        # The last 20 ms of "old" will play in this tick. It can carry
+        # the text itself, without revising the preceding 50 ms.
+        old = self.audio("old", b"\x10\x20" * 1680)
+        end = AudioDoneEvent(type="response.output_audio.done", item_id="old")
+        cancel = ResponseCancelledEvent(type="response.cancelled")
+        final = AudioTranscriptDoneEvent(
+            type="response.output_audio_transcript.done",
+            item_id="old",
+            transcript="ABCD",
+        )
+        delta = AudioTranscriptDeltaEvent(
+            type="response.output_audio_transcript.delta", item_id="old", delta="ABCD"
+        )
+        for onset in (70, 75):
+            speech = SpeechStartedEvent(
+                type="input_audio_buffer.speech_started",
+                item_id="u",
+                audio_start_ms=onset,
+            )
+            for text in (final, delta):
+                with self.subTest(onset=onset, text=text.type):
+                    _, control = await self.run_event_ticks(
+                        [[old], [end, text, speech], [cancel]]
+                    )
+                    adapter, actual = await self.run_event_ticks(
+                        [
+                            [old],
+                            [end, text, speech, self.audio("between"), cancel, cancel],
+                            [self.audio("between")],
+                        ]
+                    )
+                    self.assertIn("between", adapter._truncated_items)
+                    self.assertEqual(actual[1].agent_audio_bytes, 160)
+                    self.assertEqual(
+                        actual[1].agent_audio_data, control[1].agent_audio_data
+                    )
+                    self.assertEqual(actual[1].proportional_transcript, "ABCD")
+                    self.assertEqual(
+                        actual[1].proportional_transcript,
+                        control[1].proportional_transcript,
+                    )
+                    self.assertFalse(any(t.transcript_revisions for t in actual))
+                    self.assertFalse(actual[2].agent_audio_bytes)
+                    self.assertNotIn("old", adapter._truncated_items)
+
+    async def test_empty_delta_cannot_steal_the_item_stopped_between_packets(self):
+        old = self.audio("old", b"\x10\x20" * 600)
+        cancel = ResponseCancelledEvent(type="response.cancelled")
+        _, ticks = await self.run_event_ticks(
+            [[old, self.audio("empty", b"")], [cancel], [old]]
+        )
+        self.assertEqual([t.agent_audio_bytes for t in ticks], [200, 0, 0])
+
+    async def test_service_cancel_stops_all_streams_between_packets(self):
+        a, b = [
+            self.audio(name, b"\x10\x20" * 600).model_copy(update={"response_id": name})
+            for name in ("a", "b")
+        ]
+        cancel = ResponseCancelledEvent(type="response.cancelled")
+        _, ticks = await self.run_event_ticks([[a, b], [cancel], [a, b]])
+        self.assertEqual([t.agent_audio_bytes for t in ticks], [400, 0, 0])
+
+    async def test_duplicate_onset_preserves_replacement_resampler_state(self):
+        speech = SpeechStartedEvent(
+            type="input_audio_buffer.speech_started", item_id="u", audio_start_ms=0
+        )
+        # The sampling phase must survive a duplicate across ticks.
+        a = self.audio("new", b"\x10\x20" * 301)
+        b = self.audio("new", b"\x20\x30" * 302)
+        _, control = await self.run_event_ticks([[speech, a], [b]])
+        _, actual = await self.run_event_ticks([[speech, a], [speech, b]])
+        self.assertEqual(actual[1].agent_audio_data, control[1].agent_audio_data)
+
     async def test_cancel_after_closed_audio_keeps_only_the_timed_prefix(self):
         # At 24 kHz, 1,680 PCM samples provide 70 ms of audio across 50 ms ticks.
         old = self.audio("old", b"\x10\x20" * 1680)
