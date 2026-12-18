@@ -562,7 +562,9 @@ class TelecomTools(ToolKitBase):
 
         today = self._get_today()
         cycle_end_date = date(
-            today.year, today.month + 1 if today.month < 12 else 1, 1
+            today.year if today.month < 12 else today.year + 1,
+            today.month + 1 if today.month < 12 else 1,
+            1,
         ) - timedelta(days=1)
 
         return {

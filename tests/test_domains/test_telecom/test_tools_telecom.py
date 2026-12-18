@@ -1,10 +1,12 @@
 """Tests for the telecom tools module."""
 
 import unittest
-from datetime import date
+from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
 
 from tau2.domains.telecom.data_model import LineStatus, TelecomDB
+from tau2.domains.telecom.region import TelecomRegionalSettings
 from tau2.domains.telecom.tools import TelecomTools
 
 # Path to the telecom database file
@@ -227,3 +229,22 @@ def test_spoken_name_keeps_exact_birth_date():
 def test_identity_lookup_remains_an_exposed_tool():
     tools = TelecomTools(TelecomDB.load(TELECOM_DB_PATH))
     assert "get_customer_by_id" in tools.get_tools()
+
+
+def test_get_data_usage_december_rollover():
+    db = TelecomDB.load(TELECOM_DB_PATH)
+    for current_dt, expected_end in [
+        (datetime(2025, 12, 15, 12, 0, 0), date(2025, 12, 31)),
+        (datetime(2025, 2, 25, 12, 0, 0), date(2025, 2, 28)),
+        (datetime(2024, 2, 10, 12, 0, 0), date(2024, 2, 29)),
+    ]:
+        settings = TelecomRegionalSettings(
+            country_code="US",
+            currency_code="USD",
+            currency_scale=Decimal("1"),
+            time_zone="America/New_York",
+            current_datetime=current_dt,
+        )
+        tools = TelecomTools(db, regional_settings=settings)
+        usage = tools.get_data_usage("C1001", "L1001")
+        assert usage["cycle_end_date"] == expected_end
