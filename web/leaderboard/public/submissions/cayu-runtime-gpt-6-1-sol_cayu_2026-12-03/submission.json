@@ -1,0 +1,45 @@
+{
+  "model_name": "Cayu Runtime (GPT-6.1-sol)",
+  "model_organization": "Cayu",
+  "submitting_organization": "Cayu",
+  "submission_date": "2026-12-03",
+  "submission_type": "custom",
+  "modality": "text",
+  "contact_info": {
+    "name": "Cayu Research Team",
+    "email": "talgat@cayu.ai"
+  },
+  "results": {
+    "banking_knowledge": {
+      "pass_1": 70.61855670103093,
+      "pass_2": 62.88659793814433,
+      "pass_3": 58.24742268041238,
+      "pass_4": 55.670103092783506,
+      "cost": 0.45,
+      "retrieval_config": "cayu_kb_index"
+    }
+  },
+  "is_new": true,
+  "trajectories_available": true,
+  "trajectory_files": {
+    "banking_knowledge": "cayu-runtime-gpt-6-1-sol_banking_knowledge_4trials.json"
+  },
+  "methodology": {
+    "evaluation_date": "2026-11-30",
+    "tau2_bench_version": "1.0.1",
+    "user_simulator": "gpt-5.2",
+    "notes": "Cayu Runtime 0.24.0 serves the agent behind the default llm_agent interface as its model; the model behind it is gpt-6.1-sol at medium reasoning effort. The benchmark-side setup is the default and unchanged (llm_agent scaffold, its prompt, the tools, the user simulator and the evaluator), run with --retrieval-config no_knowledge; the agent reads the knowledge base through the endpoint's own index, recorded here as retrieval_config cayu_kb_index. The endpoint adds its own instructions, an index of the knowledge base, helper tools for reading documents, for calculations and for looking up products, tables extracted from the knowledge base documents before any run, checks on tool calls before they reach the benchmark, and a second model call that keeps track of what the customer has asked for. These were written from the bank's documents and from reading the agent's failed conversations; no task's expected outcome was used and the code has no task-specific branches. Calls to the endpoint's helper tools run inside it and are not in the recorded trajectories. Submitted as custom because the model is a system, not a single general-purpose LLM. User simulator gpt-5.2 at low reasoning effort, seed 300. Cost is the average agent spend per trajectory at list API prices for gpt-6.1-sol ($2.00 input, $0.10 cached input, $10.00 output per million tokens), excluding the user simulator; the cached share of input (96%) was measured on a 14-conversation sample.",
+    "verification": {
+      "modified_prompts": false,
+      "omitted_questions": false
+    }
+  },
+  "reasoning_effort": "medium",
+  "references": [
+    {
+      "title": "Cayu Runtime",
+      "url": "https://github.com/cayu-dev/cayu",
+      "type": "github"
+    }
+  ]
+}
