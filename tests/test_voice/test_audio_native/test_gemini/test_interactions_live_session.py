@@ -420,6 +420,68 @@ async def test_unexpected_close_reattaches_resends_result_and_dedupes():
         assert [m.data for m in await _collect_turn(sess)] == [b"a", b"b"]
 
 
+class GatedReconnectServer(FakeServer):
+    """FakeServer whose reattach connects wait for `gate`, or fail if `fail`."""
+
+    def __init__(self, fail=False):
+        super().__init__()
+        self.gate = asyncio.Event()
+        self.reattach_started = asyncio.Event()
+        self._fail = fail
+
+    async def connect(self, url, headers):
+        if self.sockets:  # Every connect after the first is a reattach.
+            self.reattach_started.set()
+            await self.gate.wait()
+            if self._fail:
+                raise OSError("reattach refused")
+        return await super().connect(url, headers)
+
+
+_RESULT = [{"id": "c1", "name": "f", "response": {"output": "x"}}]
+
+
+@_async_test
+async def test_result_sent_during_reattach_is_sent_once():
+    server = GatedReconnectServer()
+    async with _session(server) as sess:
+        server.sockets[0].drop()
+        await asyncio.wait_for(server.reattach_started.wait(), timeout=5)
+        # Sent while the reattach holds the lock: it must not also be replayed.
+        send = asyncio.create_task(sess.send_tool_response(function_responses=_RESULT))
+        await asyncio.sleep(0.05)
+        server.gate.set()
+        await asyncio.wait_for(send, timeout=5)
+        await _wait_for_reconnect(sess, server)
+
+        results = [
+            f for f in server.sockets[1].sent if f["event_type"] == "function_result"
+        ]
+        assert len(results) == 1
+
+
+@pytest.mark.parametrize("ending", ["reattach_fails", "session_closes"])
+@_async_test
+async def test_senders_do_not_hang_when_reattach_never_completes(ending, monkeypatch):
+    monkeypatch.setattr(session, "_MAX_RECONNECT_ATTEMPTS", 1)
+    server = GatedReconnectServer(fail=ending == "reattach_fails")
+    async with _session(server) as sess:
+        server.sockets[0].drop()
+        await asyncio.wait_for(server.reattach_started.wait(), timeout=5)
+        senders = [
+            asyncio.create_task(sess.send_tool_response(function_responses=_RESULT)),
+            asyncio.create_task(sess.send_realtime_input(audio={"data": b"\x00\x01"})),
+        ]
+        await asyncio.sleep(0.05)
+        if ending == "reattach_fails":
+            server.gate.set()
+            with pytest.raises(session.InteractionsLiveError, match="reattach"):
+                await _collect_turn(sess)
+        else:
+            await sess.close()
+        await asyncio.wait_for(asyncio.gather(*senders), timeout=5)
+
+
 @pytest.mark.parametrize(
     "turn_frames",
     [

@@ -289,6 +289,9 @@ class InteractionsLiveSession:
         self._lock = asyncio.Lock()
         self._ws_ready = asyncio.Event()
         self._closing = False
+        # Set when a reattach fails for good; senders then drop frames instead
+        # of waiting for a WebSocket that will never come back.
+        self._failed = False
         self._reconnecting = False
         self._audio_stream_started = False
         self._emitted_usage = False
@@ -419,6 +422,8 @@ class InteractionsLiveSession:
         if self._closing:
             return
         self._closing = True
+        # Wake senders blocked on a reattach; they see _closing and return.
+        self._ws_ready.set()
         ws = self._ws
         if ws is not None:
             try:
@@ -476,7 +481,6 @@ class InteractionsLiveSession:
                 name=wire.get_field(response, "name") or "",
                 response=wire.get_field(response, "response"),
             )
-            self._recent_results.append((time.monotonic(), self._model_activity, frame))
             await self._send(frame)
 
     async def receive(self) -> AsyncIterator[messages.LiveServerMessage]:
@@ -617,6 +621,7 @@ class InteractionsLiveSession:
                         )
                         await asyncio.sleep(min(1.0 * attempt, 3.0))
                 else:
+                    self._failed = True
                     raise InteractionsLiveError(
                         f"Could not reattach to {self.interaction_id}: {last_error}"
                     )
@@ -646,6 +651,10 @@ class InteractionsLiveSession:
                 self._unsent_results.clear()
             finally:
                 self._reconnecting = False
+                # On success _install already set it. On failure or
+                # cancellation (e.g. close() during a reattach), release
+                # blocked senders; they check _closing / _failed and drop.
+                self._ws_ready.set()
 
     async def _send_audio(self, data: bytes, mime_type: str) -> None:
         """Starts the input audio stream once, then sends an audio chunk."""
@@ -653,7 +662,7 @@ class InteractionsLiveSession:
             return
         await self._ws_ready.wait()
         async with self._lock:
-            if self._closing:
+            if self._closing or self._failed:
                 return
             if not self._audio_stream_started and mime_type:
                 try:
@@ -674,16 +683,26 @@ class InteractionsLiveSession:
             return
         await self._ws_ready.wait()
         async with self._lock:
+            if self._closing or self._failed:
+                return
+            is_result = frame.get("event_type") == "function_result"
             try:
                 await self._ws.send(json.dumps(frame))
             except websockets.ConnectionClosed:
                 # The reader reattaches. Function results are re-sent then;
                 # audio is dropped.
-                if frame.get("event_type") == "function_result":
+                if is_result:
                     self._unsent_results.append(frame)
                 logger.debug(
                     "Dropped {} on a closed WebSocket", frame.get("event_type")
                 )
+            else:
+                # Recorded only after the send, under the lock, so a reattach
+                # never re-sends a result that is still waiting to be sent.
+                if is_result:
+                    self._recent_results.append(
+                        (time.monotonic(), self._model_activity, frame)
+                    )
         if not self._reconnecting:
             self._prune_recent_results()
 
