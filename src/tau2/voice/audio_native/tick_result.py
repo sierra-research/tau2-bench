@@ -162,6 +162,11 @@ class TickResult(BaseModel):
         exclude=True,
         description="Item ID to skip audio from after truncation",
     )
+    discard_excess_on_truncation: bool = Field(
+        default=True,
+        exclude=True,
+        description="Whether buffer_excess_audio discards excess audio when was_truncated is True",
+    )
 
     # --- Tick-based interruption info (for accurate timing) ---
     interruption_audio_start_ms: Optional[int] = Field(
@@ -418,11 +423,14 @@ def buffer_excess_audio(
     ``result.agent_audio_chunks``) and an "excess" portion that is returned
     for the caller to buffer until the next tick.
 
-    When ``result.was_truncated`` is True the excess is discarded instead
-    (byte count added to ``result.truncated_audio_bytes``) and an empty list
-    is returned.
+    When ``result.was_truncated`` and ``result.discard_excess_on_truncation``
+    are True, the excess is discarded instead (byte count added to
+    ``result.truncated_audio_bytes``) and an empty list is returned. Adapters
+    that already strip interrupted-item chunks and receive post-interruption
+    audio in the same tick set ``result.discard_excess_on_truncation = False``
+    so excess audio from the new item is buffered normally.
     """
-    if result.was_truncated:
+    if result.was_truncated and result.discard_excess_on_truncation:
         total_bytes = 0
         keep_chunks: List[Tuple[bytes, Optional[str]]] = []
         discarded_bytes = 0

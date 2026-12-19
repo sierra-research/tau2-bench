@@ -242,6 +242,302 @@ def test_receive_loop_does_not_duplicate_idle_completion_without_turn_complete()
     asyncio.run(check())
 
 
+def test_receive_loop_rotates_audio_item_on_interruption():
+    """An interruption rotates the audio item so post-barge-in speech is kept."""
+
+    async def check():
+        provider = _make_provider()
+        provider._stop_receive = False
+        provider._event_queue = asyncio.Queue()
+        provider._generate_item_id = Mock(side_effect=["test_item_2", "test_item_3"])
+
+        async def responses():
+            yield _empty_response(data=b"first utterance")
+            yield _empty_response(
+                server_content=_make_server_content(
+                    interrupted=True,
+                    turn_complete=False,
+                )
+            )
+            yield _empty_response(data=b"second utterance")
+            provider._stop_receive = True
+
+        provider._session = Mock()
+        provider._session.receive.return_value = responses()
+
+        await provider._receive_loop_coro()
+        events = []
+        while not provider._event_queue.empty():
+            events.append(provider._event_queue.get_nowait())
+
+        audio_items = [
+            event.item_id
+            for event in events
+            if isinstance(event, GeminiAudioDeltaEvent)
+        ]
+        completed_items = [
+            event.item_id for event in events if isinstance(event, GeminiAudioDoneEvent)
+        ]
+        assert audio_items == ["test_item_1", "test_item_2"]
+        assert completed_items == ["test_item_1"]
+        assert provider._current_item_id == "test_item_2"
+
+    asyncio.run(check())
+
+
+def test_receive_loop_interrupted_followed_by_metadata_does_not_duplicate_done():
+    """Trailing metadata after interrupted=True does not emit a second audio.done."""
+
+    async def check():
+        provider = _make_provider()
+        provider._stop_receive = False
+        provider._event_queue = asyncio.Queue()
+        provider._reconnect_at_turn_boundary = True
+        provider._reconnect_deadline = None
+        provider.session_id = "test-session"
+        provider._generate_item_id = Mock(side_effect=["test_item_2", "test_item_3"])
+
+        calls = 0
+
+        def receive():
+            nonlocal calls
+            calls += 1
+            if calls > 1:
+                provider._stop_receive = True
+
+                async def _empty():
+                    if False:
+                        yield None
+
+                return _empty()
+
+            async def _gen():
+                yield _empty_response(data=b"first utterance")
+                yield _empty_response(
+                    server_content=_make_server_content(
+                        interrupted=True,
+                        turn_complete=False,
+                    )
+                )
+                # Trailing metadata frame with server_content=None before iterator ends.
+                yield _empty_response()
+
+            return _gen()
+
+        provider._session = Mock()
+        provider._session.receive.side_effect = receive
+
+        await provider._receive_loop_coro()
+        events = []
+        while not provider._event_queue.empty():
+            events.append(provider._event_queue.get_nowait())
+
+        assert sum(isinstance(e, GeminiTurnCompleteEvent) for e in events) == 1
+        assert [e.item_id for e in events if isinstance(e, GeminiAudioDoneEvent)] == [
+            "test_item_1"
+        ]
+        assert provider._current_item_id == "test_item_2"
+
+    asyncio.run(check())
+
+
+def test_receive_loop_text_only_turn_after_boundary_rotates_item_id():
+    """A text-only turn after a boundary still rotates item_id on the next boundary."""
+
+    async def check():
+        provider = _make_provider()
+        provider._stop_receive = False
+        provider._event_queue = asyncio.Queue()
+        provider._generate_item_id = Mock(side_effect=["test_item_2", "test_item_3"])
+
+        async def responses():
+            yield _empty_response(
+                data=b"first utterance",
+                server_content=_make_server_content(
+                    interrupted=False,
+                    turn_complete=True,
+                ),
+            )
+            yield _empty_response(
+                server_content=_make_server_content(
+                    output_transcription=SimpleNamespace(text="hello "),
+                    interrupted=False,
+                    turn_complete=True,
+                )
+            )
+            yield _empty_response(
+                server_content=_make_server_content(
+                    output_transcription=SimpleNamespace(text="world"),
+                    interrupted=False,
+                    turn_complete=False,
+                )
+            )
+            provider._stop_receive = True
+
+        provider._session = Mock()
+        provider._session.receive.return_value = responses()
+
+        await provider._receive_loop_coro()
+        events = []
+        while not provider._event_queue.empty():
+            events.append(provider._event_queue.get_nowait())
+
+        text_events = [e for e in events if isinstance(e, GeminiTextDeltaEvent)]
+        assert [e.item_id for e in text_events] == ["test_item_2", "test_item_3"]
+
+    asyncio.run(check())
+
+
+def _make_tick_result(bytes_per_tick: int = 1600):
+    from tau2.voice.audio_native.tick_result import TickResult
+
+    return TickResult(
+        tick_number=0,
+        audio_sent_bytes=0,
+        audio_sent_duration_ms=0.0,
+        user_audio_data=b"",
+        cumulative_user_audio_at_tick_start_ms=0,
+        bytes_per_tick=bytes_per_tick,
+        bytes_per_second=8000,
+    )
+
+
+def test_adapter_skips_stale_item_until_new_item_clears_skip_id():
+    """Stale audio from the skipped item is dropped until a new item begins."""
+    from tau2.voice.audio_native.gemini.discrete_time_adapter import (
+        DiscreteTimeGeminiAdapter,
+    )
+
+    adapter = DiscreteTimeGeminiAdapter(
+        tick_duration_ms=200,
+        send_audio_instant=True,
+        provider=_make_provider(),
+    )
+    res = _make_tick_result()
+    res.skip_item_id = "item_1"
+    received = []
+
+    adapter._process_event(
+        res,
+        GeminiAudioDeltaEvent(type="audio.delta", data=b"\x01" * 480, item_id="item_1"),
+        received,
+    )
+    assert received == []
+    assert res.truncated_audio_bytes > 0
+    assert res.skip_item_id == "item_1"
+
+    adapter._process_event(
+        res,
+        GeminiAudioDeltaEvent(type="audio.delta", data=b"\x02" * 480, item_id="item_2"),
+        received,
+    )
+    assert received == [(b"\x02" * 480, "item_2")]
+    assert res.skip_item_id is None
+
+
+def test_adapter_same_tick_barge_in_buffers_new_item_excess():
+    """Post-interruption audio arriving in the same tick is buffered rather than discarded."""
+    from tau2.voice.audio_native.gemini.discrete_time_adapter import (
+        DiscreteTimeGeminiAdapter,
+    )
+
+    async def check():
+        provider = _make_provider()
+        provider._pending_reconnection = False
+        provider.send_audio = AsyncMock()
+        provider.receive_events_for_duration = AsyncMock(
+            return_value=[
+                GeminiAudioDeltaEvent(
+                    type="audio.delta", data=b"\x01" * 4800, item_id="item_1"
+                ),
+                GeminiInterruptionEvent(type="interruption"),
+                GeminiAudioDeltaEvent(
+                    type="audio.delta", data=b"\x02" * 19200, item_id="item_2"
+                ),
+            ]
+        )
+        adapter = DiscreteTimeGeminiAdapter(
+            tick_duration_ms=200,
+            send_audio_instant=True,
+            provider=provider,
+        )
+        adapter._current_item_id = "item_1"
+        adapter._buffered_agent_audio = [(b"\x7f" * 2000, "item_1")]
+
+        res = await adapter._async_run_tick(b"\xff" * 1600, tick_number=1)
+
+        assert res.was_truncated is True
+        assert res.skip_item_id is None
+        assert adapter._skip_item_id is None
+        assert res.truncated_audio_bytes == 2800
+        assert [iid for _, iid in res.agent_audio_chunks] == ["item_2"]
+        assert sum(len(d) for d, _ in res.agent_audio_chunks) == adapter.bytes_per_tick
+        assert [iid for _, iid in adapter._buffered_agent_audio] == ["item_2"]
+        assert (
+            sum(len(d) for d, _ in adapter._buffered_agent_audio)
+            == adapter.bytes_per_tick
+        )
+
+    asyncio.run(check())
+
+
+def test_adapter_interruption_clears_multi_item_audio_and_resets_discard_flag():
+    """Multiple interruptions in one tick clear all pre-interruption items and reset discard."""
+    from tau2.voice.audio_native.gemini.discrete_time_adapter import (
+        DiscreteTimeGeminiAdapter,
+    )
+
+    adapter = DiscreteTimeGeminiAdapter(
+        tick_duration_ms=200,
+        send_audio_instant=True,
+        provider=_make_provider(),
+    )
+    adapter._current_item_id = "item_2"
+
+    res = _make_tick_result()
+    res.agent_audio_chunks = [
+        (b"\x01" * 400, "item_1"),
+        (b"\x02" * 600, "item_2"),
+    ]
+    received = [(b"\x03" * 480, "item_1")]
+
+    adapter._process_event(res, GeminiInterruptionEvent(type="interruption"), received)
+    assert res.agent_audio_chunks == []
+    assert received == []
+    assert res.discard_excess_on_truncation is True
+    assert res.truncated_audio_bytes == 1080
+
+    adapter._process_event(
+        res,
+        GeminiAudioDeltaEvent(type="audio.delta", data=b"\x04" * 480, item_id="item_3"),
+        received,
+    )
+    assert res.discard_excess_on_truncation is False
+    assert len(received) == 1
+
+    adapter._process_event(res, GeminiInterruptionEvent(type="interruption"), received)
+    assert received == []
+    assert res.discard_excess_on_truncation is True
+    assert res.skip_item_id == "item_3"
+    assert res.truncated_audio_bytes == 1160
+
+
+def test_buffer_excess_audio_discards_when_truncated_by_default():
+    """Default discard_excess_on_truncation=True preserves existing truncation behavior."""
+    from tau2.voice.audio_native.tick_result import buffer_excess_audio
+
+    res = _make_tick_result()
+    res.was_truncated = True
+    res.skip_item_id = None
+    res.agent_audio_chunks = [(b"\x01" * 2400, None)]
+
+    buffered = buffer_excess_audio(res, bytes_per_tick=1600)
+
+    assert buffered == []
+    assert res.agent_audio_chunks == [(b"\x01" * 1600, None)]
+    assert res.truncated_audio_bytes == 800
+
+
 # =============================================================================
 # Correct parsing paths
 # =============================================================================
