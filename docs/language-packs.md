@@ -306,6 +306,6 @@ is {last_name}. When asked for your full name, give your last name first and
 your first name second: {full_name}." Korean and Mandarin use the same wording
 as tau multi. Given-first packs explicitly instruct the caller to give the first
 name first and the last name second. Names are supplied even when the original
-task mentions only a user ID. The `regional-release-data-v16` benchmark frame retains
+task mentions only a user ID. The `regional-release-data-v17` benchmark frame retains
 all task IDs and the same frozen 50-task selection per domain while
 selecting the [regional database bundles](database-localization.md).

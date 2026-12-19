@@ -406,14 +406,14 @@ written by hand. After any pack, map, task or prompt change:
 ```bash
 tau2 benchmarks list                  # installed manifests, modes and sizes
 tau2 benchmarks pin voice             # check voice.json; fails if a pin changed
-tau2 benchmarks pin voice --revision regional-release-data-v17   # repin under a new revision
-tau2 benchmarks pin text --revision regional-release-data-v17
+tau2 benchmarks pin voice --revision regional-release-data-v18   # repin under a new revision
+tau2 benchmarks pin text --revision regional-release-data-v18
 ```
 
 `pin` is idempotent. A changed pin means results saved under the old revision no
 longer validate, so `pin` refuses to write changed pins without a new
 `--revision`. The current revision of `text.json` and `voice.json` is
-`regional-release-data-v16`; `voice-v1.json` is `english-base-v1`.
+`regional-release-data-v17`. The revision of `voice-v1.json` is `english-base-v2`.
 
 ## Python callers
 
