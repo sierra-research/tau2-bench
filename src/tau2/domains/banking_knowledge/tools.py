@@ -2961,7 +2961,10 @@ For deposits without available images, the dispute will proceed based on custome
             "status": "PENDING_REVIEW",
         }
 
-        add_to_db("interest_discrepancy_reports", report_id, report_record, db=self.db)
+        if not add_to_db(
+            "interest_discrepancy_reports", report_id, report_record, db=self.db
+        ):
+            return "Error: Could not save the interest discrepancy report. It may already exist."
 
         return (
             f"\nInterest Discrepancy Report Submitted Successfully!\n"
