@@ -36,6 +36,39 @@ The provider rotates audio items at each spoken turn boundary even while
 Confirm the configured Gemini credential can open a session before scheduling
 a full evaluation.
 
+## Live Interactions API
+
+`gemini-live-1` and `gemini-live-duplex-1` are served by the Gemini API Live
+Interactions endpoint (`wss://generativelanguage.googleapis.com/v1beta/interactions/live`)
+instead of the Live API (`BidiGenerateContent`). The google-genai SDK does not
+expose this endpoint yet, so `interactions_live/` implements it with
+`websockets` and presents the same session interface the provider already uses.
+It needs `GEMINI_API_KEY` (Vertex AI is not supported).
+
+The wire protocol is resolved by `resolve_gemini_live_protocol`:
+1. `GeminiLiveProvider(gemini_live_protocol="bidi" | "iapi")`, if given
+2. the `GEMINI_LIVE_PROTOCOL` environment variable (`bidi` or `iapi`)
+3. `iapi` for models in `DEFAULT_GEMINI_LIVE_INTERACTIONS_MODELS`, else `bidi`
+
+The Live Interactions session reattaches to its interaction by itself after an
+unexpected WebSocket close (`interaction.connect`) and deduplicates replayed
+output events, so the provider's `GoAway` resumption path below does not run in
+this mode.
+
+### Continuous (full-duplex) audio
+
+Full-duplex models such as `gemini-live-duplex-1` keep the output audio stream
+open between utterances instead of producing one audio item per turn. Once the
+session reports `is_continuous_audio`, the adapter:
+- emits a `LiveTranscriptTick` each tick, releasing transcript deltas only as
+  the matching audio is played (unplayed deltas are dropped on interruption)
+  and reporting 20 ms `speech_intervals_ms` above `speech_peak_threshold`;
+- sets `TickResult.contains_speech` from the peak amplitude of the delivered
+  audio (`DEFAULT_GEMINI_SPEECH_PEAK_THRESHOLD`, 500 ≈ -36 dBFS), so low-level
+  idle noise between utterances is not counted as agent speech.
+
+Turn-based sessions keep the existing `UtteranceTranscript` behavior.
+
 ## Session Resumption
 
 Gemini sessions have a ~10 minute timeout. The provider handles this via:
