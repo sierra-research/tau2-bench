@@ -130,13 +130,12 @@ class TickResult(BaseModel):
         description="Normalized provider usage reported during this tick",
     )
 
-    # --- Raw agent audio (unpadded) ---
+    # --- Output activity and raw agent audio ---
     contains_speech: Optional[bool] = Field(
         default=None,
-        description="Speech activity for continuous media; None uses the legacy audio-presence rule",
+        description="Explicit output activity; None infers activity from the played audio",
     )
     # These store the actual audio received from the API, without padding.
-    # Use these to detect if agent actually spoke.
     agent_audio_chunks: List[Tuple[bytes, Optional[str]]] = Field(
         default_factory=list,
         description="Raw audio chunks from agent: (data, item_id)",
@@ -195,7 +194,7 @@ class TickResult(BaseModel):
     )
 
     # =========================================================================
-    # RAW AUDIO PROPERTIES (unpadded - use for speech detection)
+    # RAW AUDIO PROPERTIES (unpadded)
     # =========================================================================
 
     @property
@@ -242,7 +241,7 @@ class TickResult(BaseModel):
 
     @property
     def agent_audio_data(self) -> bytes:
-        """Raw (unpadded) agent audio data. Use for speech detection."""
+        """Raw (unpadded) agent audio data."""
         return b"".join(data for data, _ in self.agent_audio_chunks)
 
     # =========================================================================

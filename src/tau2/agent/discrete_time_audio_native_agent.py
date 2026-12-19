@@ -688,12 +688,15 @@ class DiscreteTimeAudioNativeAgent(FullDuplexAgent[DiscreteTimeAgentState]):
         # Use the configured audio format
         audio_format = self.audio_format
 
-        # Check if there was actual speech (not just silence padding)
-        has_speech = (
-            tick_result.contains_speech
-            if tick_result.contains_speech is not None
-            else len(tick_result.agent_audio_data) > 0
-        )
+        # Trust explicit activity; otherwise ignore frames made entirely
+        # of the configured silence fill, regardless of packet boundaries.
+        has_speech = tick_result.contains_speech
+        if has_speech is None:
+            silence = tick_result.silence_byte
+            has_speech = bool(agent_audio) and (
+                not silence
+                or agent_audio != silence * (len(agent_audio) // len(silence))
+            )
 
         audio_content = base64.b64encode(agent_audio).decode("utf-8")
         content = transcript if transcript else None
