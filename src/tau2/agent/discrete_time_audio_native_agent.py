@@ -380,6 +380,7 @@ class DiscreteTimeAudioNativeAgent(FullDuplexAgent[DiscreteTimeAgentState]):
         self.system_prompt = self._build_system_prompt()
 
         self.done = False
+        self._transcript_fragments: dict[str, tuple[str | None, str]] = {}
 
         # Audio taps for recording audio at pipeline stages
         self._agent_input_tap: Optional["AudioTap"] = None
@@ -456,6 +457,7 @@ class DiscreteTimeAudioNativeAgent(FullDuplexAgent[DiscreteTimeAgentState]):
                 modality=self.modality,
             )
 
+        self._transcript_fragments.clear()
         return DiscreteTimeAgentState(
             system_messages=[SystemMessage(role="system", content=self.system_prompt)],
             messages=list(message_history),
@@ -687,7 +689,6 @@ class DiscreteTimeAudioNativeAgent(FullDuplexAgent[DiscreteTimeAgentState]):
         """
         # get_played_agent_audio() returns exactly bytes_per_tick, already padded
         agent_audio = tick_result.get_played_agent_audio()
-        transcript = tick_result.proportional_transcript or ""
 
         # Use the configured audio format
         audio_format = self.audio_format
@@ -700,7 +701,8 @@ class DiscreteTimeAudioNativeAgent(FullDuplexAgent[DiscreteTimeAgentState]):
         )
 
         audio_content = base64.b64encode(agent_audio).decode("utf-8")
-        content = transcript if transcript else None
+        tick_result = tick_result.for_history(has_speech, self._transcript_fragments)
+        content = tick_result.proportional_transcript or None
 
         # Per-message cost: priced from this tick's delta usage records (most
         # ticks report none and cost 0.0). Cumulative meters (Nova, xAI audio

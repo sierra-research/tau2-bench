@@ -87,9 +87,14 @@ different input item with a later onset. The adapter remembers accepted
 input item IDs even when nothing needed truncation. Repeating that ID
 cannot cut a replacement response in this tick or the next.
 
-Playback, the speech flag and proportional text use the same unpadded
-audio. Silence padding uses the session encoding and does not count toward
-the duration reported to the server. For each item, the adapter records a
+Provider media advances playback time even on an inactive tick. Local
+padding never counts toward the duration reported to the server. Only
+active frames can receive a transcript correction. Text on inactive
+media waits for the next active frame of the same item or confirmation
+of its played prefix. Without a prior active frame there is no correction
+target. Live captions follow their own delivery rules.
+
+For each item, the adapter records a
 new span when both audio and text have advanced. A text-only batch after
 unpaired audio may include words for audio still in flight, even while
 an earlier span is playing. The adapter waits for more audio, a media end
