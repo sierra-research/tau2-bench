@@ -4,6 +4,7 @@ round-trip compatibility, streaming APIs, and checkpoint operations."""
 import json
 import multiprocessing
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -11,6 +12,7 @@ from tau2.data_model.simulation import (
     SIMULATIONS_DIR,
     Info,
     Results,
+    Review,
     SimulationRun,
     TerminationReason,
     UserInfo,
@@ -242,6 +244,78 @@ class TestCrossFormat:
         loaded.save(json_path, format="json")
         reloaded = Results.load(json_path)
         assert len(reloaded.simulations) == 2
+
+
+@pytest.mark.parametrize("filename", ["results_reviewed.json", "custom.json"])
+@pytest.mark.parametrize("count", [0, 1])
+def test_embedded_simulations_take_precedence(
+    tmp_path, sample_results, filename, count
+):
+    path = tmp_path / "results.json"
+    sample_results.save(path, format="dir")
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*.json")}
+
+    # A filtered review can still carry the original, unfiltered directory index.
+    reviewed = Results.load(path)
+    reviewed.simulations[0].review = Review(summary="reviewed", has_errors=False)
+    reviewed.simulations = reviewed.simulations[:count]
+    output = tmp_path / filename
+    reviewed.save(output)
+
+    assert Results._detect_format(output) == "json"
+    assert Results.load(output) == reviewed
+    assert list(Results.iter_simulations(output)) == reviewed.simulations
+    assert Results.load_metadata(output).simulations == []
+    assert Results.df_from_path(output).equals(reviewed.to_df())
+    assert (
+        load_results_dict(output)["simulations"]
+        == reviewed.model_dump(mode="json")["simulations"]
+    )
+    assert Results.load(path) == sample_results
+    assert all(p.read_bytes() == data for p, data in before.items())
+
+
+def test_results_directory_and_metadata_file_agree(tmp_path, sample_results):
+    path = tmp_path / "results.json"
+    sample_results.save(path, format="dir")
+    sample_results.simulations = []
+    sample_results.save(path)
+    for source in (tmp_path, path):
+        assert Results._detect_format(source) == "json"
+        assert Results.load(source).simulations == []
+        assert list(Results.iter_simulations(source)) == []
+        assert load_results_dict(source)["simulations"] == []
+
+
+def test_invalid_embedded_simulations_do_not_fall_back_to_shards(
+    tmp_path, sample_results
+):
+    path = tmp_path / "results.json"
+    sample_results.save(path, format="dir")
+    output = tmp_path / "invalid.json"
+    data = json.loads(path.read_text())
+    output.write_text(json.dumps({**data, "simulations": None}))
+    with pytest.raises(ValueError, match="simulations"):
+        Results.load(output)
+    with pytest.raises(ValueError, match="simulations"):
+        list(Results.iter_simulations(output))
+    with pytest.raises(FileNotFoundError):
+        list(Results.iter_simulations(tmp_path / "missing.json"))
+
+
+def test_convert_results_does_not_overwrite_neighboring_run(tmp_path, sample_results):
+    from tau2.cli import run_convert_results
+
+    sample_results.save(tmp_path / "results.json", format="dir")
+    output = tmp_path / "results_reviewed.json"
+    sample_results.simulations[0].review = Review(summary="reviewed", has_errors=False)
+    sample_results.save(output)
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*.json")}
+
+    args = SimpleNamespace(path=output, target_format=None, no_backup=True)
+    with pytest.raises(ValueError, match="simulations"):
+        run_convert_results(args)
+    assert {p: p.read_bytes() for p in tmp_path.rglob("*.json")} == before
 
 
 # ---- Streaming APIs ----

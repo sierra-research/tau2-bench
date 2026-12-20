@@ -1259,20 +1259,19 @@ class Results(BaseModel):
 
     # ---- Format detection and path resolution ----
 
-    @staticmethod
-    def _detect_format(path: Path) -> Literal["json", "dir"]:
-        """Detect storage format from path.
-
-        Returns "dir" if path is a directory or has a sibling simulations/
-        subdirectory, otherwise "json" (monolithic format).
-        """
+    @classmethod
+    def _detect_format(
+        cls, path: Path, *, data: dict | None = None
+    ) -> Literal["json", "dir"]:
+        """An embedded list, even an empty one, takes precedence over nearby shards."""
         path = Path(path)
-        if path.is_dir():
-            return "dir"
-        sims_dir = path.parent / SIMULATIONS_DIR
-        if sims_dir.is_dir():
-            return "dir"
-        return "json"
+        meta_path, sims_dir = cls._resolve_paths(path)
+        if not path.is_dir() and not sims_dir.is_dir():
+            return "json"
+        # A filtered review can retain the original directory's simulation_index.
+        if data is None and meta_path.is_file():
+            data = json.loads(meta_path.read_text())
+        return "json" if data is not None and "simulations" in data else "dir"
 
     @staticmethod
     def _resolve_paths(path: Path) -> tuple[Path, Path]:
@@ -1315,14 +1314,13 @@ class Results(BaseModel):
         simulation files from the simulations/ subdirectory.
         """
         path = Path(path)
-        fmt = cls._detect_format(path)
-        if fmt == "json":
-            with open(path, "r") as f:
-                return cls.model_validate_json(f.read())
-
         meta_path, sims_dir = cls._resolve_paths(path)
-        with open(meta_path, "r") as f:
-            meta = json.loads(f.read())
+        if not path.is_dir() and not sims_dir.is_dir():
+            return cls.model_validate_json(meta_path.read_bytes())
+
+        meta = json.loads(meta_path.read_text())
+        if cls._detect_format(path, data=meta) == "json":
+            return cls.model_validate(meta)
 
         meta.pop("format_version", None)
 
@@ -1428,16 +1426,8 @@ class Results(BaseModel):
         simulation_index is populated if present. Works with both
         JSON and directory-based formats.
         """
-        path = Path(path)
-        fmt = cls._detect_format(path)
-        if fmt == "json":
-            with open(path, "r") as f:
-                data = json.loads(f.read())
-        else:
-            meta_path, _ = cls._resolve_paths(path)
-            with open(meta_path, "r") as f:
-                data = json.loads(f.read())
-
+        meta_path, _ = cls._resolve_paths(path)
+        data = json.loads(meta_path.read_text())
         data.pop("format_version", None)
         data.pop("simulations", None)
         data["simulations"] = []
@@ -1454,22 +1444,28 @@ class Results(BaseModel):
         For JSON format, parses the full file but yields SimulationRun models
         one at a time to avoid constructing all at once.
         """
-        path = Path(path)
-        fmt = cls._detect_format(path)
+        _, simulations = cls._read_stream(path, context=context)
+        yield from simulations
 
-        if fmt == "json":
-            with open(path, "r") as f:
-                data = json.loads(f.read())
-            for sim_data in data.get("simulations", []):
-                yield SimulationRun.model_validate(sim_data, context=context)
-        else:
-            _, sims_dir = cls._resolve_paths(path)
-            if sims_dir.exists():
-                for sim_file in sorted(sims_dir.glob("*.json")):
-                    with open(sim_file, "r") as f:
-                        yield SimulationRun.model_validate_json(
-                            f.read(), context=context
-                        )
+    @classmethod
+    def _read_stream(
+        cls, path: Path, *, context: dict | None = None
+    ) -> tuple[dict, Iterator[SimulationRun]]:
+        """Read the header once and lazily validate the matching simulations."""
+        path = Path(path)
+        meta_path, sims_dir = cls._resolve_paths(path)
+        data = json.loads(meta_path.read_text())
+        if cls._detect_format(path, data=data) == "json":
+            embedded = data.pop("simulations", [])
+            if not isinstance(embedded, list):
+                raise ValueError("Expected a list of simulations")
+            return data, (
+                SimulationRun.model_validate(sim, context=context) for sim in embedded
+            )
+        return data, (
+            SimulationRun.model_validate_json(f.read_bytes(), context=context)
+            for f in sorted(sims_dir.glob("*.json"))
+        )
 
     # ---- DataFrame construction helpers ----
 
@@ -1548,10 +1544,11 @@ class Results(BaseModel):
         Like to_df() but loads simulations one at a time, keeping peak memory
         bounded by the size of a single simulation. Works with both formats.
         """
-        metadata = cls.load_metadata(path)
+        data, simulations = cls._read_stream(path)
+        metadata = cls.model_validate(data)
         tasks_by_id = {t.id: t for t in metadata.tasks}
         rows = []
-        for sim in cls.iter_simulations(path):
+        for sim in simulations:
             row = cls._sim_to_row(sim, metadata.info)
             task = tasks_by_id.get(sim.task_id)
             if task:
