@@ -62,7 +62,7 @@ class AgentMetrics(BaseModel):
     sims_by_max_user_severity: dict[str, int] = {}  # max severity -> sim count
     sims_by_first_critical_source: dict[
         str, int
-    ] = {}  # "agent" / "user" / "none" -> count
+    ] = {}  # "agent" / "user" / "ambiguous" / "none" -> count
     agent_error_tags_by_severity: dict[
         str, dict[str, int]
     ] = {}  # tag -> severity -> count
@@ -197,6 +197,24 @@ def prepare_dfs(results: Results) -> tuple[pd.DataFrame, pd.DataFrame]:
     df_pass_hat_k["num_actions"] = df.groupby("task_id").first()["task_num_actions"]
     df_pass_hat_k = df_pass_hat_k.sort_values(by="num_actions")
     return df, df_pass_hat_k
+
+
+def _first_critical_source(critical_errors) -> str:
+    """Attribute the first critical error only when its source is unambiguous."""
+    if not critical_errors:
+        return "none"
+
+    # Tick and turn indices are different units. Never compare one to the other.
+    use_ticks = any(e.tick_start is not None for e in critical_errors)
+    positions = [
+        (e.source, e.tick_start if use_ticks else e.turn_idx) for e in critical_errors
+    ]
+    earliest = min((p for _, p in positions if p is not None), default=None)
+
+    # An unlocated error may precede every located one. A tie or missing position
+    # only matters when more than one source could have been first.
+    possible = {source for source, p in positions if p is None or p == earliest}
+    return next(iter(possible)) if len(possible) == 1 else "ambiguous"
 
 
 def compute_metrics(results: Results) -> AgentMetrics:
@@ -385,14 +403,6 @@ def compute_metrics(results: Results) -> AgentMetrics:
                 sims_by_max_user_severity["none"] += 1
 
             # Find first critical error source
-            def get_error_position(e):
-                """Get position for sorting: tick_start for full-duplex, turn_idx for turn-based."""
-                if e.tick_start is not None:
-                    return e.tick_start
-                if e.turn_idx is not None:
-                    return e.turn_idx
-                return float("inf")
-
             critical_errors = [
                 e
                 for e in sim.review.errors
@@ -402,11 +412,8 @@ def compute_metrics(results: Results) -> AgentMetrics:
                     and e.severity in ("critical_helped", "critical_hindered")
                 )
             ]
-            if critical_errors:
-                first_critical = min(critical_errors, key=get_error_position)
-                sims_by_first_critical_source[first_critical.source] += 1
-            else:
-                sims_by_first_critical_source["none"] += 1
+            first_source = _first_critical_source(critical_errors)
+            sims_by_first_critical_source[first_source] += 1
 
         elif sim.user_only_review is not None:
             user_errors = sim.user_only_review.errors
