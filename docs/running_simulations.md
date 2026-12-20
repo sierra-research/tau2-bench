@@ -64,6 +64,17 @@ metrics = compute_metrics(results)
 print(f"Average reward: {metrics.avg_reward}")
 ```
 
+Scores from a few dozen tasks are noisy. `compute_metrics(results,
+confidence_level=0.95)` adds a confidence interval for `avg_reward` and each
+pass^k, and `compare_results(results_a, results_b)` gives the paired
+difference between two runs on their shared tasks, with an interval and a
+sign-flip p-value. Tasks are the resampling unit (percentile bootstrap by
+default, `ci_method="normal"` for the CLT interval). From the shell:
+
+```bash
+python -m tau2.metrics.agent_metrics --results a.json --confidence-level 0.95 --compare b.json
+```
+
 ### Voice (full-duplex) simulations
 
 ```python
