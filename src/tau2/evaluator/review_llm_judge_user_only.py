@@ -10,7 +10,12 @@ from tau2.data_model.message import (
     ToolMessage,
     UserMessage,
 )
-from tau2.data_model.simulation import UserInfo, UserOnlyReview, UserOnlyReviewError
+from tau2.data_model.simulation import (
+    CRITICAL_USER_SEVERITIES,
+    UserInfo,
+    UserOnlyReview,
+    UserOnlyReviewError,
+)
 from tau2.data_model.tasks import Task
 from tau2.utils.display import MarkdownDisplay
 from tau2.utils.llm_utils import extract_json_from_llm_response, generate
@@ -268,7 +273,7 @@ def _parse_user_only_review_response(
         # Parse severity
         severity = None
         severity_str = error_data.get("severity")
-        if severity_str in ("minor", "critical_helped", "critical_hindered"):
+        if severity_str == "minor" or severity_str in CRITICAL_USER_SEVERITIES:
             severity = severity_str
 
         # Parse error_tags (must be a list)
@@ -292,9 +297,7 @@ def _parse_user_only_review_response(
 
     # Calculate boolean flags from errors list
     user_error = len(errors) > 0
-    critical_user_error = any(
-        e.severity in ("critical_helped", "critical_hindered") for e in errors
-    )
+    critical_user_error = any(e.severity in CRITICAL_USER_SEVERITIES for e in errors)
     has_errors = len(errors) > 0
 
     return summary, user_error, critical_user_error, has_errors, errors

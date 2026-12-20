@@ -437,6 +437,11 @@ class EnvAssertionCheck(BaseModel):
 # =============================================================================
 
 
+# "critical" is also valid in older user reviews without an assigned direction.
+ReviewSeverity = Literal["minor", "critical", "critical_helped", "critical_hindered"]
+CRITICAL_USER_SEVERITIES = ("critical_helped", "critical_hindered", "critical")
+
+
 class ReviewError(BaseModel):
     """
     Represents an error found during conversation review.
@@ -453,9 +458,7 @@ class ReviewError(BaseModel):
         description="Tags classifying the error. Must have at least one tag.",
         default_factory=list,
     )
-    severity: Optional[
-        Literal["minor", "critical", "critical_helped", "critical_hindered"]
-    ] = Field(
+    severity: Optional[ReviewSeverity] = Field(
         description="Error severity. For user errors: 'critical_helped' (helped agent inappropriately), 'critical_hindered' (made task harder/impossible), 'minor' (no impact). For agent errors: 'critical' (caused failure or policy violation), 'minor' (suboptimal but no impact).",
         default=None,
     )
@@ -500,7 +503,7 @@ class Review(BaseModel):
         default=False,
     )
     critical_user_error: bool = Field(
-        description="Whether at least one critical user error was found (severity 'critical_helped' or 'critical_hindered').",
+        description="Whether at least one critical user error was found, with or without a direction.",
         default=False,
     )
     has_errors: bool = Field(
@@ -543,8 +546,8 @@ class UserOnlyReviewError(BaseModel):
         description="Tags classifying the error. Must have at least one tag.",
         default_factory=list,
     )
-    severity: Optional[Literal["minor", "critical"]] = Field(
-        description="Severity of user error: 'critical' if it influenced the outcome, 'minor' otherwise.",
+    severity: Optional[ReviewSeverity] = Field(
+        description="User error severity, preserving the direction of the impact when provided.",
         default=None,
     )
     reasoning: str = Field(description="Explanation of why this is an error.")
@@ -572,7 +575,7 @@ class UserOnlyReview(BaseModel):
         default=False,
     )
     critical_user_error: bool = Field(
-        description="Whether at least one critical user error was found (severity 'critical_helped' or 'critical_hindered').",
+        description="Whether at least one critical user error was found, with or without a direction.",
         default=False,
     )
     has_errors: bool = Field(description="Whether the user simulator made any errors.")

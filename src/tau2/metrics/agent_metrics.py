@@ -6,7 +6,27 @@ import pandas as pd
 from loguru import logger
 from pydantic import BaseModel
 
-from tau2.data_model.simulation import Results, TerminationReason
+from tau2.data_model.simulation import (
+    CRITICAL_USER_SEVERITIES,
+    Results,
+    TerminationReason,
+)
+
+# "critical_mixed" is a simulation bucket, never an individual review severity.
+CRITICAL_USER_SIM_BUCKETS = (*CRITICAL_USER_SEVERITIES, "critical_mixed")
+
+
+def _max_user_severity(severities: set[str]) -> str:
+    """Report the observed critical directions without inferring a net effect."""
+    critical = severities.intersection(CRITICAL_USER_SEVERITIES)
+    if critical:
+        directions = critical - {"critical"}
+        if len(directions) > 1:
+            return "critical_mixed"
+        return next(iter(directions), "critical")
+    if "minor" in severities:
+        return "minor"
+    return "unknown" if severities else "none"
 
 
 def is_successful(reward: float) -> bool:
@@ -59,7 +79,9 @@ class AgentMetrics(BaseModel):
     agent_errors_by_severity: dict[str, int] = {}  # severity -> count
     user_errors_by_severity: dict[str, int] = {}  # severity -> count
     sims_by_max_agent_severity: dict[str, int] = {}  # max severity -> sim count
-    sims_by_max_user_severity: dict[str, int] = {}  # max severity -> sim count
+    # One bucket per reviewed simulation. For critical user errors, keep a
+    # sole explicit direction, "critical_mixed" for both, or "critical" for neither.
+    sims_by_max_user_severity: dict[str, int] = {}
     sims_by_first_critical_source: dict[
         str, int
     ] = {}  # "agent" / "user" / "none" -> count
@@ -93,9 +115,10 @@ class AgentMetrics(BaseModel):
 
     @property
     def sims_with_critical_user_errors(self) -> int:
-        return self.sims_by_max_user_severity.get(
-            "critical_helped", 0
-        ) + self.sims_by_max_user_severity.get("critical_hindered", 0)
+        return sum(
+            self.sims_by_max_user_severity.get(severity, 0)
+            for severity in CRITICAL_USER_SIM_BUCKETS
+        )
 
     def as_dict(self) -> dict:
         data = {
@@ -363,27 +386,6 @@ def compute_metrics(results: Results) -> AgentMetrics:
             else:
                 sims_by_max_agent_severity["none"] += 1
 
-            if user_errors:
-                max_user_sev = "none"
-                for e in user_errors:
-                    severity = e.severity or "unknown"
-                    user_errors_by_severity[severity] += 1
-                    # Track max severity (critical_helped/critical_hindered > minor > unknown > none)
-                    if severity in ("critical_helped", "critical_hindered"):
-                        max_user_sev = severity
-                    elif severity == "minor" and max_user_sev not in (
-                        "critical_helped",
-                        "critical_hindered",
-                    ):
-                        max_user_sev = "minor"
-                    elif max_user_sev == "none":
-                        max_user_sev = severity
-                    for tag in e.error_tags:
-                        user_error_tags_by_severity[tag][severity] += 1
-                sims_by_max_user_severity[max_user_sev] += 1
-            else:
-                sims_by_max_user_severity["none"] += 1
-
             # Find first critical error source
             def get_error_position(e):
                 """Get position for sorting: tick_start for full-duplex, turn_idx for turn-based."""
@@ -397,10 +399,7 @@ def compute_metrics(results: Results) -> AgentMetrics:
                 e
                 for e in sim.review.errors
                 if (e.source == "agent" and e.severity == "critical")
-                or (
-                    e.source == "user"
-                    and e.severity in ("critical_helped", "critical_hindered")
-                )
+                or (e.source == "user" and e.severity in CRITICAL_USER_SEVERITIES)
             ]
             if critical_errors:
                 first_critical = min(critical_errors, key=get_error_position)
@@ -411,37 +410,22 @@ def compute_metrics(results: Results) -> AgentMetrics:
         elif sim.user_only_review is not None:
             user_errors = sim.user_only_review.errors
             sims_by_max_agent_severity["none"] += 1  # No agent review for user-only
-            if user_errors:
-                max_user_sev = "none"
-                for e in user_errors:
-                    severity = e.severity or "unknown"
-                    user_errors_by_severity[severity] += 1
-                    if severity in ("critical_helped", "critical_hindered"):
-                        max_user_sev = severity
-                    elif severity == "minor" and max_user_sev not in (
-                        "critical_helped",
-                        "critical_hindered",
-                    ):
-                        max_user_sev = "minor"
-                    elif max_user_sev == "none":
-                        max_user_sev = severity
-                    for tag in e.error_tags:
-                        user_error_tags_by_severity[tag][severity] += 1
-                sims_by_max_user_severity[max_user_sev] += 1
+            has_critical = any(
+                e.severity in CRITICAL_USER_SEVERITIES for e in user_errors
+            )
+            sims_by_first_critical_source["user" if has_critical else "none"] += 1
+        else:
+            continue  # Unreviewed simulations have no severity bucket.
 
-                # Track first critical for user-only review
-                critical_user_errors = [
-                    e
-                    for e in user_errors
-                    if e.severity in ("critical_helped", "critical_hindered")
-                ]
-                if critical_user_errors:
-                    sims_by_first_critical_source["user"] += 1
-                else:
-                    sims_by_first_critical_source["none"] += 1
-            else:
-                sims_by_max_user_severity["none"] += 1
-                sims_by_first_critical_source["none"] += 1
+        # Count every error and tag, but classify each reviewed simulation once.
+        severities = set()
+        for e in user_errors:
+            severity = e.severity or "unknown"
+            severities.add(severity)
+            user_errors_by_severity[severity] += 1
+            for tag in e.error_tags:
+                user_error_tags_by_severity[tag][severity] += 1
+        sims_by_max_user_severity[_max_user_severity(severities)] += 1
 
     return AgentMetrics(
         avg_reward=avg_reward,
