@@ -135,14 +135,14 @@ def get_metrics_df(results: Results) -> tuple[pd.DataFrame, int]:
     """
     df = results.to_df()
 
-    infra_count = (
-        df.termination_reason == TerminationReason.INFRASTRUCTURE_ERROR
-    ).sum()
+    # pandas string columns can miss matches against a str-backed Enum scalar.
+    is_infra = df.termination_reason == TerminationReason.INFRASTRUCTURE_ERROR.value
+    infra_count = is_infra.sum()
     if infra_count > 0:
         logger.warning(
             f"Excluding {infra_count} infrastructure error simulation(s) from metrics."
         )
-        df = df[df.termination_reason != TerminationReason.INFRASTRUCTURE_ERROR]
+        df = df.loc[~is_infra].copy()
 
     if df.empty:
         df["success"] = pd.Series(dtype=bool)
