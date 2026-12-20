@@ -128,12 +128,12 @@ async def _collect_turn(sess):
     return await asyncio.wait_for(collect(), timeout=5)
 
 
-async def _wait_for_reconnect(sess, server):
+async def _wait_for_reconnect(sess, server, count=1):
     for _ in range(100):
-        if sess.reconnect_count == 1 and len(server.sockets) == 2:
+        if sess.reconnect_count == count and len(server.sockets) == count + 1:
             break
         await asyncio.sleep(0.02)
-    assert sess.reconnect_count == 1
+    assert sess.reconnect_count == count
 
 
 def _step_turn(index, audio, *between):
@@ -460,11 +460,35 @@ async def test_result_sent_during_reattach_is_sent_once():
         assert len(results) == 1
 
 
-@pytest.mark.parametrize("ending", ["reattach_fails", "session_closes"])
 @_async_test
-async def test_senders_do_not_hang_when_reattach_never_completes(ending, monkeypatch):
+async def test_dropped_result_is_resent_on_back_to_back_reattach():
+    server = FakeServer()
+    async with _session(server) as sess:
+        ws1 = server.sockets[0]
+        ws1.closed = True  # Send fails on ws1 -> queued in _unsent_results.
+        await sess.send_tool_response(function_responses=_RESULT)
+        ws1.drop()
+        await _wait_for_reconnect(sess, server, count=1)
+
+        ws2 = server.sockets[1]
+        assert [
+            f["call_id"] for f in ws2.sent if f["event_type"] == "function_result"
+        ] == ["c1"]
+
+        # Second disconnect within _RESEND_WINDOW_SECONDS before model activity
+        # must still re-send the previously dropped result.
+        ws2.drop()
+        await _wait_for_reconnect(sess, server, count=2)
+        ws3 = server.sockets[2]
+        assert [
+            f["call_id"] for f in ws3.sent if f["event_type"] == "function_result"
+        ] == ["c1"]
+
+
+@_async_test
+async def test_senders_raise_when_reattach_fails(monkeypatch):
     monkeypatch.setattr(session, "_MAX_RECONNECT_ATTEMPTS", 1)
-    server = GatedReconnectServer(fail=ending == "reattach_fails")
+    server = GatedReconnectServer(fail=True)
     async with _session(server) as sess:
         server.sockets[0].drop()
         await asyncio.wait_for(server.reattach_started.wait(), timeout=5)
@@ -473,12 +497,82 @@ async def test_senders_do_not_hang_when_reattach_never_completes(ending, monkeyp
             asyncio.create_task(sess.send_realtime_input(audio={"data": b"\x00\x01"})),
         ]
         await asyncio.sleep(0.05)
-        if ending == "reattach_fails":
-            server.gate.set()
+        server.gate.set()
+        for sender in senders:
+            with pytest.raises(session.InteractionsLiveError, match="reattach"):
+                await asyncio.wait_for(sender, timeout=5)
+        # Subsequent receive and send calls also fail immediately.
+        for _ in range(2):
             with pytest.raises(session.InteractionsLiveError, match="reattach"):
                 await _collect_turn(sess)
-        else:
-            await sess.close()
+        with pytest.raises(session.InteractionsLiveError, match="reattach"):
+            await asyncio.wait_for(
+                sess.send_realtime_input(audio={"data": b"\x02\x03"}), timeout=5
+            )
+        with pytest.raises(session.InteractionsLiveError, match="reattach"):
+            await asyncio.wait_for(
+                sess.send_tool_response(function_responses=_RESULT), timeout=5
+            )
+
+
+@_async_test
+async def test_fatal_resend_error_wakes_senders_and_raises():
+    server = FakeServer()
+    original_connect = server.connect
+    resend_entered = asyncio.Event()
+    release_resend = asyncio.Event()
+
+    async def connect(url, headers):
+        ws = await original_connect(url, headers)
+        if len(server.sockets) == 1:
+            return ws
+        original_send = ws.send
+
+        async def send(data):
+            if json.loads(data)["event_type"] == "function_result":
+                resend_entered.set()
+                await release_resend.wait()
+                raise websockets.ConnectionClosed(None, None)
+            await original_send(data)
+
+        ws.send = send
+        return ws
+
+    sess = session.InteractionsLiveSession(
+        model=MODEL, config=CONFIG, api_key="key", connect_fn=connect
+    )
+    async with sess:
+        await sess.send_tool_response(function_responses=_RESULT)
+        server.sockets[0].drop()
+        await asyncio.wait_for(resend_entered.wait(), timeout=5)
+        blocked_audio = asyncio.create_task(
+            sess.send_realtime_input(audio={"data": b"\x02\x03"})
+        )
+        await asyncio.sleep(0.02)
+        assert not blocked_audio.done()
+        release_resend.set()
+        with pytest.raises(session.InteractionsLiveError):
+            await asyncio.wait_for(blocked_audio, timeout=5)
+        with pytest.raises(session.InteractionsLiveError):
+            await _collect_turn(sess)
+        with pytest.raises(session.InteractionsLiveError):
+            await asyncio.wait_for(
+                sess.send_tool_response(function_responses=_RESULT), timeout=5
+            )
+
+
+@_async_test
+async def test_senders_return_quietly_when_closed_during_reattach():
+    server = GatedReconnectServer()
+    async with _session(server) as sess:
+        server.sockets[0].drop()
+        await asyncio.wait_for(server.reattach_started.wait(), timeout=5)
+        senders = [
+            asyncio.create_task(sess.send_tool_response(function_responses=_RESULT)),
+            asyncio.create_task(sess.send_realtime_input(audio={"data": b"\x00\x01"})),
+        ]
+        await asyncio.sleep(0.05)
+        await sess.close()
         await asyncio.wait_for(asyncio.gather(*senders), timeout=5)
 
 

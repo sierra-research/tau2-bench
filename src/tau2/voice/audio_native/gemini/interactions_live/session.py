@@ -289,9 +289,7 @@ class InteractionsLiveSession:
         self._lock = asyncio.Lock()
         self._ws_ready = asyncio.Event()
         self._closing = False
-        # Set when a reattach fails for good; senders then drop frames instead
-        # of waiting for a WebSocket that will never come back.
-        self._failed = False
+        self._fatal_error: Optional[InteractionsLiveError] = None
         self._reconnecting = False
         self._audio_stream_started = False
         self._emitted_usage = False
@@ -493,6 +491,7 @@ class InteractionsLiveSession:
                 self._queue.put_nowait(_CLOSED)
                 raise ConnectionError("Live Interactions session closed")
             if isinstance(item, BaseException):
+                self._queue.put_nowait(item)
                 raise item
             yield item
 
@@ -621,7 +620,6 @@ class InteractionsLiveSession:
                         )
                         await asyncio.sleep(min(1.0 * attempt, 3.0))
                 else:
-                    self._failed = True
                     raise InteractionsLiveError(
                         f"Could not reattach to {self.interaction_id}: {last_error}"
                     )
@@ -648,22 +646,25 @@ class InteractionsLiveSession:
                 ]
                 for frame in resend:
                     await ws.send(json.dumps(frame))
+                sent_at = time.monotonic()
+                for frame in self._unsent_results:
+                    self._recent_results.append((sent_at, self._model_activity, frame))
                 self._unsent_results.clear()
             finally:
                 self._reconnecting = False
-                # On success _install already set it. On failure or
-                # cancellation (e.g. close() during a reattach), release
-                # blocked senders; they check _closing / _failed and drop.
-                self._ws_ready.set()
 
     async def _send_audio(self, data: bytes, mime_type: str) -> None:
         """Starts the input audio stream once, then sends an audio chunk."""
         if self._closing:
             return
+        if self._fatal_error is not None:
+            raise self._fatal_error
         await self._ws_ready.wait()
         async with self._lock:
-            if self._closing or self._failed:
+            if self._closing:
                 return
+            if self._fatal_error is not None:
+                raise self._fatal_error
             if not self._audio_stream_started and mime_type:
                 try:
                     await self._ws.send(json.dumps(wire.build_audio_start(mime_type)))
@@ -681,10 +682,14 @@ class InteractionsLiveSession:
     async def _send(self, frame: dict[str, Any]) -> None:
         if self._closing:
             return
+        if self._fatal_error is not None:
+            raise self._fatal_error
         await self._ws_ready.wait()
         async with self._lock:
-            if self._closing or self._failed:
+            if self._closing:
                 return
+            if self._fatal_error is not None:
+                raise self._fatal_error
             is_result = frame.get("event_type") == "function_result"
             try:
                 await self._ws.send(json.dumps(frame))
@@ -746,11 +751,17 @@ class InteractionsLiveSession:
             pass
         except Exception as e:
             logger.error("Live Interactions reader failed: {}", e)
-            self._queue.put_nowait(
+            err = (
                 e
                 if isinstance(e, InteractionsLiveError)
                 else InteractionsLiveError(str(e))
             )
+            self._fatal_error = err
+            self._queue.put_nowait(err)
+        finally:
+            # Nothing reattaches anymore: wake any sender parked on `_ws_ready`
+            # so it observes `_fatal_error` or `_closing` instead of deadlocking.
+            self._ws_ready.set()
 
         # -------------------------------------------------------------------------
         # Server event -> LiveServerMessage translation.
