@@ -75,7 +75,7 @@ class TickResult(BaseModel):
         - get_played_agent_audio(): Returns exactly bytes_per_tick bytes,
           padded with silence if needed
 
-    Use raw audio to detect if agent actually spoke (agent_audio_bytes > 0).
+    Use explicit activity when provided, otherwise inspect the played audio.
     Use padded audio for time-aligned simulation output.
     """
 

@@ -152,8 +152,22 @@ def test_same_playback_keeps_the_same_caller_queue(caller_initiated):
     )
 
 
-def test_one_played_non_silent_sample_still_counts_as_a_tick():
-    trial = _trial(True, last_sample=b"A")
+@pytest.mark.parametrize("caller_initiated", [False, True], ids=["other", "self"])
+@pytest.mark.parametrize("tail", [b"\xff", b"\xff" * 1600], ids=["late-ff", "all-ff"])
+def test_ulaw_zero_codes_keep_the_caller_queue(caller_initiated, tail):
+    reference = _trial(True, caller_initiated=caller_initiated)
+    actual = _trial(True, caller_initiated=caller_initiated, last_sample=tail)
+    # Same decoded samples, different wire bytes. Preserve the bytes sent.
+    assert actual.audio[:-1] == reference.audio[:-1]
+    assert actual.audio[-1] == tail.ljust(1600, TELEPHONY_ULAW_SILENCE)
+    assert actual[1:] == reference[1:]
+
+
+@pytest.mark.parametrize(
+    "tail", [b"A", b"\x7f\xff\xfe\xff\x7f"], ids=["marker", "near-zero"]
+)
+def test_one_played_non_silent_sample_still_counts_as_a_tick(tail):
+    trial = _trial(True, last_sample=tail)
     assert trial.flags == "11111"
     assert trial.action == "stop_talking"
     assert trial.emitted == ("1", "2", "3", "4")
@@ -165,9 +179,13 @@ def test_one_played_non_silent_sample_still_counts_as_a_tick():
     [
         (AudioEncoding.ULAW, b"\x7f", b"", None, False),
         (AudioEncoding.ULAW, b"\x7f", b"\x7f" * 1600, None, False),
+        (AudioEncoding.ULAW, b"\xff", b"\x7f\xff" * 800, None, False),
+        (AudioEncoding.ULAW, b"\x7f", b"\xff", True, True),
         (AudioEncoding.ULAW, b"\x7f", b"\x7f", True, True),
         (AudioEncoding.ULAW, b"\x7f", b"A", False, False),
         (AudioEncoding.ALAW, b"\xd5", b"\xd5" * 1600, None, False),
+        (AudioEncoding.ALAW, b"\xd5", b"\x55" * 1600, None, True),
+        (AudioEncoding.PCM_S16LE, b"\x00", b"\xff" * 3200, None, True),
         (AudioEncoding.PCM_S16LE, b"\x00", b"\x00" * 3200, None, False),
         # Odd transport lengths are normalized by playout padding, not by VAD.
         (AudioEncoding.PCM_S16LE, b"\x00", b"\x00", None, False),
@@ -176,9 +194,13 @@ def test_one_played_non_silent_sample_still_counts_as_a_tick():
     ids=[
         "empty",
         "ulaw-padding",
+        "ulaw-mixed-ff-fill",
+        "explicit-true-ff",
         "explicit-true",
         "explicit-false",
         "alaw-padding",
+        "alaw-nonfill",
+        "pcm-minus-one",
         "pcm-padding",
         "pcm-odd-zero",
         "pcm-odd-nonzero",

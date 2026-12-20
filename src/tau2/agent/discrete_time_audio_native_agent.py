@@ -688,10 +688,12 @@ class DiscreteTimeAudioNativeAgent(FullDuplexAgent[DiscreteTimeAgentState]):
         # Use the configured audio format
         audio_format = self.audio_format
 
-        # Trust explicit activity; otherwise ignore frames made entirely
-        # of the configured silence fill, regardless of packet boundaries.
+        # Trust explicit activity. Both G.711 μ-law zero codes decode to zero,
+        # even when provider audio and local padding use different codes.
         has_speech = tick_result.contains_speech
-        if has_speech is None:
+        if has_speech is None and audio_format.is_ulaw:
+            has_speech = bool(agent_audio.strip(b"\x7f\xff"))
+        elif has_speech is None:
             silence = tick_result.silence_byte
             has_speech = bool(agent_audio) and (
                 not silence
