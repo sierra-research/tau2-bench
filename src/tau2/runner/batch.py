@@ -914,7 +914,11 @@ def prepare_batch(
     policy_override = None
     if config.domain == "banking_knowledge":
         from tau2.domains.banking_knowledge.environment import get_knowledge_base
-        from tau2.domains.banking_knowledge.retrieval import get_info_policy_override
+        from tau2.domains.banking_knowledge.retrieval import (
+            get_info_policy_override,
+            get_or_create_docs,
+        )
+        from tau2.knowledge.corpus import apply_knowledge_revision
         from tau2.knowledge.embeddings_cache import (
             get_unique_embedder_configs_for_retrieval_configs,
             warm_kb_cache,
@@ -929,8 +933,10 @@ def prepare_batch(
                 [retrieval_config],
                 kwargs,
             )
-        warm_kb_cache(embedder_configs)
-        knowledge_base = get_knowledge_base()
+        revision = kwargs.get("knowledge_revision")
+        knowledge_base = apply_knowledge_revision(get_knowledge_base(), revision)
+        documents = get_or_create_docs(knowledge_base) if revision is not None else None
+        warm_kb_cache(embedder_configs, documents=documents)
         policy_override = get_info_policy_override(
             retrieval_config, knowledge_base, **kwargs
         )

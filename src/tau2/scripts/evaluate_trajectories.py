@@ -145,11 +145,27 @@ def _build_eval_env_kwargs(
     """Build the evaluation environment from the recorded run conditions.
 
     Intake needs the saved strategy and channel to reproduce the submission
-    schema. Banking knowledge needs the per-task read-log allowlist so its
-    required-read assertions retain the live grading behavior.
+    schema. Banking knowledge needs the per-task read-log allowlist and any
+    selected knowledge revision used by the live environment.
     """
     domain = results.info.environment_info.domain_name
     env_kwargs: dict = {}
+    retrieval_kwargs = results.info.retrieval_config_kwargs or {}
+    revision = retrieval_kwargs.get("knowledge_revision")
+    if revision is not None:
+        from tau2.knowledge.corpus import validate_knowledge_revision
+
+        validate_knowledge_revision(
+            revision,
+            domain=domain,
+            language=results.info.language,
+            benchmark=results.info.benchmark,
+        )
+        env_kwargs.update(
+            retrieval_variant=results.info.retrieval_config,
+            retrieval_kwargs=dict(retrieval_kwargs),
+            task=task,
+        )
     if loaded_language is not None:
         from tau2.multilingual.runtime import (
             language_environment_kwargs,
