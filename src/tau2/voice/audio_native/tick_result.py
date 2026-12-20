@@ -10,7 +10,7 @@ regardless of the underlying provider (OpenAI, Gemini, etc.).
 
 from typing import Any, List, Optional, Tuple
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from tau2.config import DEFAULT_TELEPHONY_RATE, TELEPHONY_ULAW_SILENCE
 from tau2.data_model.message import ToolCall
@@ -160,6 +160,10 @@ class TickResult(BaseModel):
         description="Confirmed replacements for an item's last audible fragment",
     )
 
+    # Realtime only. Each confirmed item maps to newly released text,
+    # excluding any previous fragment included in its replacement.
+    _confirmed_deltas: dict[str, str] | None = PrivateAttr(default=None)
+
     # --- Interruption tracking ---
     was_truncated: bool = Field(
         default=False, description="True if agent was interrupted this tick"
@@ -233,6 +237,56 @@ class TickResult(BaseModel):
             if event_type and event_type != "timeout":
                 return True
         return False
+
+    def for_history(
+        self, active: bool, fragments: dict[str, tuple[str | None, str]]
+    ) -> "TickResult":
+        """Align Realtime text with the activity decision used to record this tick.
+
+        Each item remembers its last active fragment (even an empty one)
+        and any text still waiting for a place in history. An inactive frame
+        consumes media time without becoming a target for later corrections.
+        """
+        if self._confirmed_deltas is None or self.live_transcript is not None:
+            return self
+
+        parts = dict(self.transcript_parts or {})
+        ids = self.item_ids
+        if len(ids) == 1:
+            parts[ids[0]] = self.proportional_transcript
+        for key, text in parts.items():
+            last, pending = fragments.get(key, (None, ""))
+            if active:
+                parts[key] = pending + text
+                fragments[key] = (parts[key], "")
+            else:
+                parts[key] = ""
+                fragments[key] = (last, pending + text)
+
+        for key, delta in self._confirmed_deltas.items():
+            if key not in fragments:
+                continue
+            last, pending = fragments[key]
+            self.transcript_revisions.pop(key, None)
+            if last is not None and (pending or delta):
+                self.transcript_revisions[key] = last + pending + delta
+                fragments[key] = (self.transcript_revisions[key], "")
+
+        # The tick now carries the same corrections as its message. Keep the
+        # original proportional fragments intact for replay.
+        if not parts:
+            return self
+        text = " ".join(text for text in parts.values() if text)
+        if text == self.proportional_transcript and (
+            len(parts) == 1 or parts == self.transcript_parts
+        ):
+            return self
+        return self.model_copy(
+            update={
+                "proportional_transcript": text,
+                "transcript_parts": parts if len(parts) > 1 else None,
+            }
+        )
 
     @property
     def item_ids(self) -> List[str]:

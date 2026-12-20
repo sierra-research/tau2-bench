@@ -461,16 +461,29 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
 
         for response_id in self._pending_cancellations:
             self._drop_cancelled_audio(result, response_id)
+        # Preserve both the raw adapter replacement and its incremental
+        # suffix. Only the agent knows which media frames enter history.
+        result._confirmed_deltas = {}
         for item_id in updated.union(self._pending_cuts):
             tracker = self._utterance_transcripts.get(item_id)
             if not isinstance(tracker, _RealtimeTranscript):
                 continue
+            shown = tracker.transcript_chars_shown
             revision = tracker.end_batch(
                 stopped=item_id in self._truncated_items,
                 kept=self._pending_cuts.get(item_id),
             )
             if revision is not None:
                 result.transcript_revisions[item_id] = revision
+            if tracker.confirmed:
+                result._confirmed_deltas[item_id] = tracker.transcript_received[
+                    shown : tracker.transcript_chars_shown
+                ]
+        # Already confirmed audio can be buffered across several ticks.
+        for item_id in result.item_ids:
+            tracker = self._utterance_transcripts.get(item_id)
+            if isinstance(tracker, _RealtimeTranscript) and tracker.confirmed:
+                result._confirmed_deltas.setdefault(item_id, "")
         # The shared tick loop advances the transcript only after all events.
         for item_id, played_this_tick in self._pending_cuts.items():
             utterance = self._utterance_transcripts.get(item_id)
