@@ -29,7 +29,11 @@ from tau2.data_model.simulation import (
 )
 from tau2.data_model.tasks import Action, Task
 from tau2.data_model.transcript import DisplayTick
-from tau2.metrics.agent_metrics import AgentMetrics, is_successful
+from tau2.metrics.agent_metrics import (
+    CRITICAL_USER_SIM_BUCKETS,
+    AgentMetrics,
+    is_successful,
+)
 from tau2.utils.transcript.display import display_tick_ranges
 
 if TYPE_CHECKING:
@@ -1142,7 +1146,7 @@ class ConsoleDisplay:
 
             # User errors - sims by max severity
             user_sim_parts = []
-            for sev in [*CRITICAL_USER_SEVERITIES, "minor", "none"]:
+            for sev in [*CRITICAL_USER_SIM_BUCKETS, "minor", "none"]:
                 count = metrics.sims_by_max_user_severity.get(sev, 0)
                 if count > 0:
                     if sev.startswith("critical"):
