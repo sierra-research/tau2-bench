@@ -89,6 +89,11 @@ class _RealtimeTranscript(UtteranceTranscript):
     # Final text does not imply that the audio stream itself has closed.
     final_transcript: bool = False
 
+    def skip_leading_silence(self, num_bytes: int) -> None:
+        """Move the initial text boundary before counting this audio packet."""
+        if self._bounds[0] == (self.audio_bytes_received, 0):
+            self._bounds[0] = (self.audio_bytes_received + num_bytes, 0)
+
     def finish_item(self, status: str | None) -> None:
         """Latch an item's first terminal status before its response closes."""
         if (
@@ -167,8 +172,8 @@ class _RealtimeTranscript(UtteranceTranscript):
         if end > chars:
             if self.audio_bytes_received > audio:
                 self._bounds.append((self.audio_bytes_received, end))
-            elif self.confirmed:
-                # Keep the beginning of the last paired span fixed.
+            elif self.confirmed and chars:
+                # Extend a paired span, never the initial silence boundary.
                 self._bounds[-1] = (audio, end)
 
         if not self.confirmed or not self.audio_bytes_played or kept:
@@ -186,7 +191,7 @@ class _RealtimeTranscript(UtteranceTranscript):
         while len(self._bounds) > 1 and self._bounds[1][0] <= self.audio_bytes_played:
             self._bounds.popleft()
         start, shown = self._bounds[0]
-        if len(self._bounds) == 1:
+        if len(self._bounds) == 1 or self.audio_bytes_played <= start:
             return shown
         end, limit = self._bounds[1]
         # Byte and character offsets are integers. Float ceil can expose

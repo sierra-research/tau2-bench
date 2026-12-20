@@ -153,7 +153,10 @@ Launa uses a service-wide cancellation. When a timed onset already
 protected the audible prefix, its interruption notification discards only
 subsequent audio. An item that finished exactly at the onset keeps its
 text on the last audible tick. Launa can supply its own final transcript
-without a separate OpenAI completion status.
+without a separate OpenAI completion status. Leading digital silence in a
+Launa item counts toward playback and timed cuts. Its transcript starts at
+the first nonzero decoded sample, even partway through a packet. Later
+pauses remain part of the span.
 
 Timing within a span is still an estimate without word timestamps. The
 caller's turn-taking thresholds are unchanged.

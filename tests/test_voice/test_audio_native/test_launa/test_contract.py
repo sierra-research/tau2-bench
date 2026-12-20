@@ -176,10 +176,11 @@ class TestProviderAudioReceive(LaunaTestCase):
             delta=base64.b64encode(pcm).decode(),
         )
 
-    async def run_event_ticks(self, batches):
+    async def run_event_ticks(self, batches, tick_ms=50):
         adapter = DiscreteTimeLaunaAdapter(
-            50, provider=self.provider, send_audio_instant=True
+            tick_ms, provider=self.provider, send_audio_instant=True
         )
+        silence = TELEPHONY_ULAW_SILENCE * adapter.bytes_per_tick
         results = []
         with (
             patch.object(self.provider, "send_audio", new_callable=AsyncMock),
@@ -190,9 +191,7 @@ class TestProviderAudioReceive(LaunaTestCase):
             ),
         ):
             for tick in range(len(batches)):
-                results.append(
-                    await adapter._async_run_tick(TELEPHONY_ULAW_SILENCE * 400, tick)
-                )
+                results.append(await adapter._async_run_tick(silence, tick))
         return adapter, results
 
     async def test_cancellation_alone_stops_buffered_playback_and_late_audio(self):
@@ -431,6 +430,67 @@ class TestProviderAudioReceive(LaunaTestCase):
         self.assertEqual(
             [t.proportional_transcript for t in ticks], ["", "A", "B", "C", "D"]
         )
+
+    async def test_final_text_between_silence_and_speech_waits_for_playback(self):
+        silence = self.audio("a", bytes(480 * 2))  # 20 ms at 24 kHz
+        done = AudioTranscriptDoneEvent(
+            type="response.output_audio_transcript.done",
+            item_id="a",
+            transcript="ABCDEFGHIJ",
+        )
+        cancel = ResponseCancelledEvent(type="response.cancelled")
+        for played in (0, 1, 3, 10):
+            with self.subTest(played_ms=played * 20):
+                batches = [[silence], [done], [self.audio("a")]]
+                batches.extend([] for _ in range(played))
+                batches[-1].append(cancel)
+                _, ticks = await self.run_event_ticks(batches + [[done]], tick_ms=20)
+                self.assertEqual(ticks[0].agent_audio_bytes, 160)
+                self.assertFalse(any(t.transcript_revisions for t in ticks))
+                self.assertEqual(
+                    [t.proportional_transcript for t in ticks],
+                    ["", "", *done.transcript[:played], "", ""],
+                )
+
+    async def test_silent_item_cannot_revise_another_items_audible_tick(self):
+        quiet = self.audio("quiet", bytes(240 * 2))
+        speech = self.audio("spoken", b"\x10\x20" * 240)
+        finals = [
+            AudioTranscriptDoneEvent(
+                type="response.output_audio_transcript.done",
+                item_id=item,
+                transcript=item,
+            )
+            for item in ("quiet", "spoken")
+        ]
+        _, ticks = await self.run_event_ticks([[quiet, speech], finals], tick_ms=20)
+        self.assertEqual(ticks[1].transcript_revisions, {"spoken": "spoken"})
+
+    async def test_leading_silence_inside_packet_preserves_timed_cut(self):
+        done = AudioTranscriptDoneEvent(
+            type="response.output_audio_transcript.done",
+            item_id="a",
+            transcript="ABCDEFGHIJ",
+        )
+        for lead_ms in (20, 101):
+            with self.subTest(lead_ms=lead_ms):
+                pcm = bytes(lead_ms * 24 * 2) + b"\x10\x20" * 4800
+                cut = SpeechStartedEvent(
+                    type="input_audio_buffer.speech_started",
+                    item_id="u",
+                    audio_start_ms=lead_ms + 20,
+                )
+                batches = [[self.audio("a", pcm), done]]
+                batches.extend([] for _ in range(lead_ms // 50))
+                batches[-1].append(cut)
+                _, ticks = await self.run_event_ticks(batches)
+                self.assertEqual(
+                    sum(t.agent_audio_bytes for t in ticks), (lead_ms + 20) * 8
+                )
+                self.assertEqual(
+                    [t.proportional_transcript for t in ticks],
+                    [""] * (len(ticks) - 1) + ["A"],
+                )
 
     async def test_cancel_preserves_transcript_of_audio_that_fit_before_onset(self):
         # The last 20 ms of "old" will play in this tick. It can carry
