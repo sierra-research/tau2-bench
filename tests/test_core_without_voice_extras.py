@@ -81,3 +81,4 @@ def test_cli_help_without_voice_extras():
     )
     assert result.returncode == 0, result.stderr
     assert "usage" in result.stdout.lower()
+    assert result.stderr == ""
