@@ -100,3 +100,51 @@ def test_interleaved_revision_during_silence(offset, buffered, resumed):
     assert not frames[1].content
     expected = "123456789" if resumed and offset is None else "123"
     assert "".join(history_text(caller)).replace(" ", "") == expected
+
+
+@pytest.mark.parametrize("late_middle", [False, True])
+def test_empty_middle_run_does_not_split_one_item(late_middle):
+    first = [
+        audio(b"A" * 40, "ra", "a"),
+        audio(b"B" * 80, "rb", "b"),
+        audio(b"A" * 40, "ra", "a"),
+        transcript("1234", "ra", "a"),
+        done("completed", "ra"),
+    ]
+    later = [transcript("X", "rb", "b")] if late_middle else []
+    ticks, _, _ = play(first, later + [done("completed", "rb")])
+    caller, frames = as_caller(ticks)
+    assert ticks[0].proportional_transcript == "1234"
+    assert frames[0].content == "1234"
+    assert history_text(caller) == ["12 X 34" if late_middle else "1234"]
+
+
+@pytest.mark.parametrize("suffix", ["", "Z"])
+def test_pending_text_shifts_live_and_revised_run_boundaries(suffix):
+    # The first 160 bytes carry no text yet. On the silent tick the tracker
+    # releases 4/10 characters. In the next tick X falls at byte 360 of 400.
+    first = [audio(b"A" * 160, "ra", "a")]
+    second = [
+        audio(b"\xff" * 160, "ra", "a"),
+        audio(b"A" * 40, "ra", "a"),
+        audio(b"B" * 80, "rb", "b"),
+        audio(b"A" * 40, "ra", "a"),
+        transcript("0123456789", "ra", "a"),
+        transcript("X", "rb", "b"),
+        done("completed", "rb"),
+    ]
+    last = [transcript(suffix, "ra", "a")] if suffix else []
+    ticks, _, _ = play(first, second, [], last + [done("completed", "ra")])
+    for _ in range(2):
+        caller, frames = as_caller(ticks)
+        assert not frames[1].content
+        assert frames[2].content == "012345678 X 9"
+        assert ticks[2].transcript_splits == {"a": [5]}
+        assert frames[2].raw_data["transcript_splits"] == {"a": [9]}
+        assert history_text(caller) == ["012345678 X 9" + suffix]
+        if suffix:
+            assert frames[3].raw_data["transcript_revision_splits"] == {"a": [9]}
+            tick = Tick(tick_id=2, timestamp="t", agent_chunk=frames[2])
+            saved = [Tick.model_validate_json(tick.model_dump_json())]
+            apply_transcript_revisions(saved, frames[3], "agent_chunk")
+            assert saved[0].agent_chunk.content == "012345678 X 9Z"

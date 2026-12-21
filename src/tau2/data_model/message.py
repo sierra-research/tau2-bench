@@ -38,7 +38,12 @@ def ordered_transcript_parts(
         stop = stops[i] if i < len(stops) else len(text)
         fragment = text[starts.get(key, 0) : stop]
         if fragment:
-            runs.append((key, fragment))
+            # An intervening item with no text is not a word boundary.
+            # Keep the source offsets so a later revision can insert it.
+            if runs and runs[-1][0] == key:
+                runs[-1] = (key, runs[-1][1] + fragment)
+            else:
+                runs.append((key, fragment))
         starts[key] = stop
         positions[key] = i + 1
     return runs
