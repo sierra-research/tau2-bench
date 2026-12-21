@@ -1332,6 +1332,12 @@ def run_convert_results(args):
 
     meta_path = path if path.suffix == ".json" else path / "results.json"
 
+    if target_fmt == "dir" and (meta_path.parent / "simulations").exists():
+        raise ValueError(
+            "Cannot convert in place beside an existing simulations/ directory. "
+            "Copy the JSON file to a separate directory first."
+        )
+
     if not args.no_backup:
         if current_fmt == "json":
             backup = meta_path.with_suffix(".json.bak")

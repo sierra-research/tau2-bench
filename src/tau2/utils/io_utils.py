@@ -26,12 +26,11 @@ def load_results_dict(path: str | Path) -> dict[str, Any]:
         meta_path = path
         sims_dir = path.parent / "simulations"
 
-    if not sims_dir.is_dir():
-        with open(path, "r") as f:
-            return json.load(f)
-
     with open(meta_path, "r") as f:
         data = json.load(f)
+    if "simulations" in data or not sims_dir.is_dir():
+        return data
+
     data.pop("format_version", None)
     simulations = []
     for sim_file in sorted(sims_dir.glob("*.json")):
