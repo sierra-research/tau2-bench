@@ -61,8 +61,8 @@
       "type": "github"
     },
     {
-      "title": "Verified tau2-bench v1.0.1 Trajectories (1,500 episodes, Hugging Face Dataset)",
-      "url": "https://huggingface.co/datasets/future-agi/omega-sota-benchmarks-2026/tree/main/sierra-tau2-v1.0.1/trajectories",
+      "title": "Self-Reported tau2-bench v1.0.1 Trajectories (1,500 episodes, Hugging Face Dataset)",
+      "url": "https://huggingface.co/datasets/future-agi/omega-benchmarks-2026/tree/main/sierra-tau2-v1.0.1/trajectories",
       "type": "huggingface"
     }
   ],
@@ -70,11 +70,11 @@
     "evaluation_date": "2026-12-20",
     "tau2_bench_version": "1.0.1",
     "user_simulator": "openai/gpt-5.2",
-    "notes": "Omega Policy-Verified Agent Runtime (https://github.com/future-agi/omega/tree/816951c4/integrations/tau2) wrapping strictly pure single-model anthropic/claude-opus-5.5 (high reasoning effort) across all 4 official tau2-bench v1.0.1 domains (airline 50, retail 114, telecom 114, banking_knowledge 97; k=4, seed=300, 1,500 total trajectories) with unmodified Orchestrator, official openai/gpt-5.2 (low) UserSimulator, and official openai/gpt-4.1 NL assertions evaluator. Custom submission_type: domain-agnostic governance protocol, zero-latency deterministic tool-contract/schema/ID-grounding/state-transition guards, deterministic structured fact sheets, single-model verbatim-evidence-grounded pre-write/pre-reply auditors, and query-blind hybrid BM25+BGE-base-en-v1.5 multi-hop retrieval (omega-hybrid-bge-bm25) for banking_knowledge. Zero task IDs, zero hardcoded KB doc IDs, zero secondary models. 4 banking_knowledge trials (task_005 t=0,1,3 and task_004 t=3) received upstream provider HTTP 400 safety refusals and are recorded honestly as agent_error with reward=0.0 (strict ITT).",
+    "notes": "Custom (unverified) self-reported submission: Omega Policy-Verified Agent Runtime (https://github.com/future-agi/omega/tree/816951c4/integrations/tau2, commit 816951c4 = v1.6.0+82) wrapping anthropic/claude-opus-5.5 (high reasoning effort) alongside a local BGE-base-en-v1.5 retrieval embedder (omega-hybrid-bge-bm25) for banking_knowledge across all 4 tau2-bench v1.0.1 domains (airline 50, retail 114, telecom 114, banking_knowledge 97; k=4, seed=300, 1,500 total trajectories) with unmodified Orchestrator, openai/gpt-5.2 (low) UserSimulator (matching Sierra leaderboard rows rather than code default), and openai/gpt-4.1 NL assertions evaluator. Key disclosures: (1) No statistically significant overall effect pooled across all 375 tasks (+1.33 pp, 95% CI [-2.67, +5.07], p=0.597 vs OFF baseline; banking_knowledge trial 0 +12.37 pp, p=0.0501, not statistically significant); (2) 15 development tasks (dev15) from the benchmark were used during prompt/guard iteration; (3) agent calls were routed through a local OpenAI-compatible proxy (CLIProxyAPI), not the direct Anthropic API \u2014 prompt-forwarding/cloaking behavior may differ from direct API; (4) reported costs are list-price estimates (not direct vendor spend; earlier cache-read rate in llm_router.py was 2x list and is being corrected); (5) 4 banking_knowledge episodes (task_005 trials 0, 1, 3 and task_004 trial 3) hit upstream provider HTTP 400 safety refusals and are scored 0.0 (strict ITT).",
     "verification": {
       "modified_prompts": true,
       "omitted_questions": false,
-      "details": "Appended domain-agnostic Omega Policy-Verified governance instructions to the agent system prompt and added query-blind hybrid KB retrieval + pure read-only calculation helpers for banking_knowledge. Zero questions/tasks omitted (375/375 tasks x 4 trials = 1,500 episodes); user simulator prompt and evaluation logic are 100% unmodified."
+      "details": "Appended domain-agnostic Omega Policy-Verified governance instructions to the agent system prompt and added query-blind hybrid BM25+BGE-base-en-v1.5 retrieval + read-only calculation helpers for banking_knowledge. Zero questions/tasks omitted (375/375 tasks x 4 trials = 1,500 episodes). User simulator (openai/gpt-5.2) and evaluator logic are unmodified; agent calls were routed via a local proxy and 15 benchmark tasks (dev15) were used during development."
     }
   },
   "reasoning_effort": "high"
