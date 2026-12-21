@@ -16,6 +16,7 @@ from tau2.data_model.message import (
     SystemMessage,
     Tick,
     join_item_text,
+    ordered_transcript_parts,
 )
 from tau2.data_model.transcript import (
     InputMessageType,
@@ -62,14 +63,25 @@ def apply_transcript_revisions(
         if not isinstance(old, AssistantMessage) or not old.contains_speech:
             continue
         ids = old.utterance_ids or []
-        match = pending.keys() & set(ids)
+        raw = old.raw_data or {}
+        audible = raw.get("transcript_audible_items")
+        match = pending.keys() & set(ids if audible is None else audible)
         if not match:
             continue
-        raw = old.raw_data or {}
         parts = dict(raw.get("transcript_parts") or {})
         parts.update({key: pending.pop(key) for key in match})
         if all(key in parts for key in ids):
-            content = join_item_text(parts[key] for key in ids)
+            splits = dict(raw.get("transcript_splits") or {})
+            updates = message.raw_data.get("transcript_revision_splits") or {}
+            for key in match:
+                if key in updates:
+                    splits[key] = updates[key]
+            if splits:
+                raw = {**raw, "transcript_splits": splits}
+            runs = ordered_transcript_parts(
+                parts, ids if audible is None else audible, splits
+            )
+            content = join_item_text(text for _, text in runs)
             if len(ids) > 1:
                 raw = {**raw, "transcript_parts": parts}
             revised = old.model_copy(update={"content": content, "raw_data": raw})

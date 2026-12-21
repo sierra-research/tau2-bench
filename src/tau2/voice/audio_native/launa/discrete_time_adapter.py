@@ -122,17 +122,6 @@ class DiscreteTimeLaunaAdapter(DiscreteTimeOpenAIAdapter):
             telephony_audio = self._output_converter.convert_output(provider_audio)
             if event.item_id and telephony_audio:
                 self._last_audio_item_id = event.item_id
-                # Both mu-law zero codes count toward playback and timed cuts.
-                # Only the start of this item's first text span moves.
-                leading = len(telephony_audio) - len(
-                    telephony_audio.lstrip(b"\x7f\xff")
-                )
-                if leading:
-                    tracker = self._utterance_transcripts.setdefault(
-                        event.item_id, _RealtimeTranscript(item_id=event.item_id)
-                    )
-                    if isinstance(tracker, _RealtimeTranscript):
-                        tracker.skip_leading_silence(leading)
             event = event.model_copy(
                 update={"delta": base64.b64encode(telephony_audio).decode("ascii")}
             )

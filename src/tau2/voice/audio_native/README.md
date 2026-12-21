@@ -153,10 +153,20 @@ Launa uses a service-wide cancellation. When a timed onset already
 protected the audible prefix, its interruption notification discards only
 subsequent audio. An item that finished exactly at the onset keeps its
 text on the last audible tick. Launa can supply its own final transcript
-without a separate OpenAI completion status. Leading digital silence in a
-Launa item counts toward playback and timed cuts. Its transcript starts at
-the first nonzero decoded sample, even partway through a packet. Later
-pauses remain part of the span.
+without a separate OpenAI completion status.
+
+For Realtime and Launa, playback and timed cuts count every byte. Each
+item's text span starts at its first non-silent sample, including inside
+a packet. Pauses within the span still count toward elapsed time. A
+silent item cannot borrow another item's speech to show text or receive
+a correction. If only trailing silence was cut, a successful completion
+can still confirm all of the spoken text.
+
+A shared tick keeps its physical item IDs. When audible order differs
+or an item resumes within that tick, the recording also carries the
+ordered runs and any character splits needed for replay. Late text
+corrects the last audible tick for that item. It does not redistribute
+a late transcript across earlier ticks.
 
 Timing within a span is still an estimate without word timestamps. The
 caller's turn-taking thresholds are unchanged.

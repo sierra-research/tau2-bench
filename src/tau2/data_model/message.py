@@ -25,6 +25,26 @@ ToolRequestor = UserRole | AssistantRole
 ParticipantRole = UserRole | AssistantRole
 
 
+def ordered_transcript_parts(
+    parts: dict[str, str], order: list[str], splits: dict[str, list[int]]
+) -> list[tuple[str, str]]:
+    """Render each run in playback order, even when an item resumes in this tick."""
+    positions: dict[str, int] = {}
+    starts: dict[str, int] = {}
+    runs = []
+    for key in order:
+        text = parts.get(key, "")
+        stops = splits.get(key, ())
+        i = positions.get(key, 0)
+        stop = stops[i] if i < len(stops) else len(text)
+        fragment = text[starts.get(key, 0) : stop]
+        if fragment:
+            runs.append((key, fragment))
+        starts[key] = stop
+        positions[key] = i + 1
+    return runs
+
+
 class SystemMessage(BaseModel):
     """
     A system message.
@@ -743,14 +763,17 @@ def _text_edges(chunk: ParticipantMessageBase) -> tuple[str, str, bool] | None:
         or not all(isinstance(value, str) for value in parts.values())
     ):
         return None
-    owners = [key for key in ids if parts[key]]
-    if not owners:
+    order = raw.get("transcript_audible_items")
+    runs = ordered_transcript_parts(
+        parts, ids if order is None else order, raw.get("transcript_splits") or {}
+    )
+    if not runs:
         return None
-    visible = [parts[key] for key in owners]
+    visible = [text for _, text in runs]
     if join_item_text(visible) != chunk.content and " ".join(visible) != chunk.content:
         # Older recordings inserted a space at every change of item.
         return None
-    return owners[0], owners[-1], True
+    return runs[0][0], runs[-1][0], True
 
 
 def join_chunk_text(
