@@ -78,10 +78,13 @@ from tau2.data_model.message import (
 )
 from tau2.data_model.usage import UsageRecord
 from tau2.environment.tool import Tool
-from tau2.utils.transcript.linearization import has_meaningful_content
+from tau2.utils.transcript.linearization import (
+    apply_transcript_revisions,
+    has_meaningful_content,
+)
 from tau2.utils.utils import get_now
 from tau2.voice.audio_native.adapter import DiscreteTimeAdapter, create_adapter
-from tau2.voice.audio_native.tick_result import TickResult
+from tau2.voice.audio_native.tick_result import TickResult, TranscriptFragment
 from tau2.voice.pricing import compute_tick_cost
 
 # Provider type alias
@@ -377,6 +380,7 @@ class DiscreteTimeAudioNativeAgent(FullDuplexAgent[DiscreteTimeAgentState]):
         self.system_prompt = self._build_system_prompt()
 
         self.done = False
+        self._transcript_fragments: dict[str, TranscriptFragment] = {}
 
         # Audio taps for recording audio at pipeline stages
         self._agent_input_tap: Optional["AudioTap"] = None
@@ -453,6 +457,7 @@ class DiscreteTimeAudioNativeAgent(FullDuplexAgent[DiscreteTimeAgentState]):
                 modality=self.modality,
             )
 
+        self._transcript_fragments.clear()
         return DiscreteTimeAgentState(
             system_messages=[SystemMessage(role="system", content=self.system_prompt)],
             messages=list(message_history),
@@ -555,6 +560,7 @@ class DiscreteTimeAudioNativeAgent(FullDuplexAgent[DiscreteTimeAgentState]):
 
         # Create response message
         response = self._create_response(tick_result, tool_calls)
+        apply_transcript_revisions(state.ticks, response, "self_chunk", state.messages)
 
         # Update speech timing
         if response.contains_speech or response.is_tool_call():
@@ -683,7 +689,6 @@ class DiscreteTimeAudioNativeAgent(FullDuplexAgent[DiscreteTimeAgentState]):
         """
         # get_played_agent_audio() returns exactly bytes_per_tick, already padded
         agent_audio = tick_result.get_played_agent_audio()
-        transcript = tick_result.proportional_transcript or ""
 
         # Use the configured audio format
         audio_format = self.audio_format
@@ -696,7 +701,8 @@ class DiscreteTimeAudioNativeAgent(FullDuplexAgent[DiscreteTimeAgentState]):
         )
 
         audio_content = base64.b64encode(agent_audio).decode("utf-8")
-        content = transcript if transcript else None
+        tick_result = tick_result.for_history(has_speech, self._transcript_fragments)
+        content = tick_result.proportional_transcript or None
 
         # Per-message cost: priced from this tick's delta usage records (most
         # ticks report none and cost 0.0). Cumulative meters (Nova, xAI audio
@@ -893,10 +899,12 @@ def create_discrete_time_audio_native_agent(tools, domain_policy, **kwargs):
               If provided, the following fields are extracted from it:
               tick_duration_ms, send_audio_instant, provider, model, use_xml_prompt.
             - Individual overrides for any of the above fields.
+            - vad_config: Provider-specific VAD configuration, if supplied.
     """
     audio_native_config = kwargs.get("audio_native_config")
     audio_taps_dir = kwargs.get("audio_taps_dir")
-    domain_kwargs = {
+    agent_kwargs = {
+        "vad_config": kwargs.get("vad_config"),
         "agent_instruction_override": kwargs.get("agent_instruction_override"),
         "additional_stop_tool_names": kwargs.get(
             "additional_stop_tool_names", frozenset()
@@ -922,7 +930,7 @@ def create_discrete_time_audio_native_agent(tools, domain_policy, **kwargs):
             use_xml_prompt=audio_native_config.use_xml_prompt,
             cascaded_config=cascaded_config,
             audio_taps_dir=audio_taps_dir,
-            **domain_kwargs,
+            **agent_kwargs,
             live_config=audio_native_config.live_config,
             voice=audio_native_config.voice,
             transcription_language=audio_native_config.transcription_language,
@@ -940,5 +948,5 @@ def create_discrete_time_audio_native_agent(tools, domain_policy, **kwargs):
             model=kwargs.get("model"),
             language=kwargs.get("language"),
             audio_taps_dir=audio_taps_dir,
-            **domain_kwargs,
+            **agent_kwargs,
         )
