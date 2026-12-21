@@ -1,10 +1,16 @@
 """Two explicit Pass^3 designs: repeated trials and crossed voice conditions."""
 
+from math import isfinite
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from tau2.data_model.simulation import Info, Results, TerminationReason
+from tau2.data_model.simulation import (
+    Info,
+    Results,
+    SimulationIndexEntry,
+    TerminationReason,
+)
 from tau2.data_model.tasks import Task
 
 
@@ -105,6 +111,21 @@ def _stable_value(value: object) -> object:
     return value
 
 
+def _scoring_entries(result: Results) -> list[SimulationIndexEntry]:
+    entries = result.index_for_scoring()
+    for entry in entries:
+        if not entry.id.strip():
+            raise ValueError("A scored call needs a simulation ID")
+        if entry.reward is not None:
+            if not isfinite(entry.reward):
+                raise ValueError("Non-finite reward in scoring evidence")
+            if entry.termination_reason == TerminationReason.INFRASTRUCTURE_ERROR:
+                raise ValueError(
+                    "An infrastructure failure cannot supply a scored reward"
+                )
+    return entries
+
+
 def validate_regular_source(
     result: Results, expected_info: Info, expected_tasks: list[Task]
 ) -> None:
@@ -129,7 +150,7 @@ def validate_regular_source(
         or result.info.speech_effects_mode != "regular"
     ):
         raise ValueError("Regular source is not an ordinary seed-42 run")
-    index = result.simulation_index or result._build_simulation_index()
+    index = _scoring_entries(result)
     task_ids = {str(task.id) for task in expected_tasks}
     if (
         len(task_ids) != len(expected_tasks)
@@ -189,7 +210,7 @@ def summarize_crossed_pass3(
             or result.info.speech_effects_mode != condition.speech_effects_mode
         ):
             raise ValueError("Crossed Pass^3 effects do not match catalog")
-        index = result.simulation_index or result._build_simulation_index()
+        index = _scoring_entries(result)
         if any(entry.trial != 0 for entry in index):
             raise ValueError("Crossed Pass^3 requires one trial per task")
         rewards = {str(entry.task_id): entry.reward for entry in index}

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Literal, Optional, Union
 
 import pandas as pd
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
 from typing_extensions import Annotated
 
 from tau2.config import (
@@ -1303,6 +1303,46 @@ class Results(BaseModel):
             for sim in self.simulations
         ]
 
+    # A lightweight view can be inspected without opening any shards. Only
+    # scoring that view requires the original records. Never serialize the path.
+    _metadata_source: Path | None = PrivateAttr(default=None)
+
+    def _is_metadata_view(self) -> bool:
+        return not self.simulations and "simulations" not in self.model_fields_set
+
+    def index_for_scoring(self) -> list[SimulationIndexEntry]:
+        """Check cached scoring facts against the calls used for this report."""
+
+        def rows(entries: list[SimulationIndexEntry]) -> dict:
+            facts = {
+                e.id: (str(e.task_id), e.trial, e.reward, e.termination_reason)
+                for e in entries
+            }
+            if len(facts) != len(entries):
+                raise ValueError("Duplicate simulation ID in scoring evidence")
+            return facts
+
+        source = self
+        if self._is_metadata_view():
+            if self._metadata_source is None:
+                # Preserve explicit in-memory index views used by the report API.
+                entries = self.simulation_index or []
+                rows(entries)
+                return entries
+            source = Results.load(self._metadata_source)
+            if source.info != self.info or source.tasks != self.tasks:
+                raise ValueError("Scoring source changed after metadata was read")
+
+        actual = source._build_simulation_index()
+        facts = rows(actual)
+        # A resumed runner may have appended calls since reading the index.
+        # Also check the original cache behind a projected metadata view.
+        for result in [self] if source is self else [self, source]:
+            index = result.simulation_index
+            if index is not None and not rows(index).items() <= facts.items():
+                raise ValueError("Simulation index does not match full scoring records")
+        return actual
+
     # ---- Load / Save ----
 
     @classmethod
@@ -1316,7 +1356,13 @@ class Results(BaseModel):
         path = Path(path)
         meta_path, sims_dir = cls._resolve_paths(path)
         if not path.is_dir() and not sims_dir.is_dir():
-            return cls.model_validate_json(meta_path.read_bytes())
+            result = cls.model_validate_json(meta_path.read_bytes())
+            if "simulations" not in result.model_fields_set:
+                # A copied directory header is not a self-contained run.
+                if result.simulation_index:
+                    raise ValueError(f"Missing simulation files for {meta_path}")
+                result.simulations = []
+            return result
 
         meta = json.loads(meta_path.read_text())
         if cls._detect_format(path, data=meta) == "json":
@@ -1330,7 +1376,15 @@ class Results(BaseModel):
         if sims_dir.exists():
             for sim_file in sorted(sims_dir.glob("*.json")):
                 with open(sim_file, "r") as f:
-                    simulations.append(json.loads(f.read()))
+                    record = json.load(f)
+                    if index is not None and (
+                        not isinstance(record, dict)
+                        or record.get("id") != sim_file.stem
+                    ):
+                        raise ValueError(
+                            f"Simulation ID does not match {sim_file.name}"
+                        )
+                    simulations.append(record)
 
         if index is not None:
             indexed_ids = {entry["id"] for entry in index}
@@ -1368,8 +1422,14 @@ class Results(BaseModel):
                     simulation to a separate file in simulations/.
         """
         path = Path(path)
+        if self._metadata_source is not None and self._is_metadata_view():
+            raise ValueError("Load full simulations before saving a metadata view")
         if format == "json":
             path.parent.mkdir(parents=True, exist_ok=True)
+            # A reviewed export can filter or replace records after loading a
+            # directory. Never copy their old scoring index into a new snapshot.
+            if self.simulation_index is not None:
+                self.simulation_index = self._build_simulation_index()
             with open(path, "w") as f:
                 f.write(self.model_dump_json(indent=2))
             return
@@ -1429,9 +1489,32 @@ class Results(BaseModel):
         meta_path, _ = cls._resolve_paths(path)
         data = json.loads(meta_path.read_text())
         data.pop("format_version", None)
-        data.pop("simulations", None)
-        data["simulations"] = []
-        return cls.model_validate(data, context=context)
+        if "simulations" in data:
+            embedded = data.pop("simulations")
+            if not isinstance(embedded, list) or any(
+                not isinstance(record, dict) for record in embedded
+            ):
+                raise ValueError("Expected a list of simulations")
+            if data.get("simulation_index") is not None:
+                # Project the retained calls without parsing their trajectories.
+                # A legacy export may have copied a different run's index.
+                data["simulation_index"] = [
+                    {
+                        **{
+                            k: record[k]
+                            for k in SimulationIndexEntry.model_fields
+                            if k in record
+                        },
+                        "reward": (record.get("reward_info") or {}).get("reward"),
+                    }
+                    for record in embedded
+                ]
+            if not embedded:
+                data["simulations"] = []
+        result = cls.model_validate(data, context=context)
+        if "simulations" not in data:
+            result._metadata_source = meta_path.absolute()
+        return result
 
     @classmethod
     def iter_simulations(
