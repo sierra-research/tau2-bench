@@ -8,6 +8,7 @@ These classes are provider-agnostic and used by DiscreteTimeAudioNativeAgent
 regardless of the underlying provider (OpenAI, Gemini, etc.).
 """
 
+from dataclasses import dataclass
 from typing import Any, List, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
@@ -59,6 +60,15 @@ class UtteranceTranscript(BaseModel):
             start_char=self.transcript_chars_shown,
         )
         return text
+
+
+@dataclass(slots=True)
+class TranscriptFragment:
+    """One item's history state, relative to its most recent audible tick."""
+
+    last: str | None = None
+    pending: str = ""
+    prefix_length: int = 0
 
 
 class TickResult(BaseModel):
@@ -261,7 +271,7 @@ class TickResult(BaseModel):
         return join_item_text(text for _, text in runs)
 
     def for_history(
-        self, active: bool, fragments: dict[str, tuple[str | None, str]]
+        self, active: bool, fragments: dict[str, TranscriptFragment]
     ) -> "TickResult":
         """Align Realtime text with the activity decision used to record this tick.
 
@@ -276,37 +286,59 @@ class TickResult(BaseModel):
         ids = self.item_ids
         if len(ids) == 1:
             parts[ids[0]] = self.proportional_transcript
+        splits = self.transcript_splits.copy()
+        revision_splits = self.transcript_revision_splits.copy()
         for key, text in parts.items():
-            last, pending = fragments.get(key, (None, ""))
+            fragment = fragments.setdefault(key, TranscriptFragment())
             if active and (
                 self.transcript_audible_items is None
                 or key in self.transcript_audible_items
             ):
-                parts[key] = pending + text
-                fragments[key] = (parts[key], "")
+                # The adapter counts only this tick's characters. History
+                # can also carry a prefix buffered on an earlier silent tick.
+                fragment.prefix_length = len(fragment.pending)
+                fragment.last = parts[key] = fragment.pending + text
+                fragment.pending = ""
+                if fragment.prefix_length and key in splits:
+                    splits[key] = [i + fragment.prefix_length for i in splits[key]]
             else:
                 parts[key] = ""
-                fragments[key] = (last, pending + text)
+                fragment.pending += text
 
         for key, delta in self._confirmed_deltas.items():
             if key not in fragments:
                 continue
-            last, pending = fragments[key]
+            fragment = fragments[key]
             self.transcript_revisions.pop(key, None)
-            if last is not None and (pending or delta):
-                self.transcript_revisions[key] = last + pending + delta
-                fragments[key] = (self.transcript_revisions[key], "")
+            if fragment.last is not None and (fragment.pending or delta):
+                fragment.last += fragment.pending + delta
+                fragment.pending = ""
+                self.transcript_revisions[key] = fragment.last
+                if fragment.prefix_length and key in revision_splits:
+                    revision_splits[key] = [
+                        i + fragment.prefix_length for i in revision_splits[key]
+                    ]
 
-        # The tick now carries the same corrections as its message. Keep the
-        # original proportional fragments intact for replay.
+        # Retain adapter-relative offsets on the original for repeated replay.
+        result = self
+        if (
+            splits != self.transcript_splits
+            or revision_splits != self.transcript_revision_splits
+        ):
+            result = self.model_copy(
+                update={
+                    "transcript_splits": splits,
+                    "transcript_revision_splits": revision_splits,
+                }
+            )
         if not parts:
-            return self
-        text = self.render_parts(parts)
+            return result
+        text = result.render_parts(parts)
         if text == self.proportional_transcript and (
             len(parts) == 1 or parts == self.transcript_parts
         ):
-            return self
-        return self.model_copy(
+            return result
+        return result.model_copy(
             update={
                 "proportional_transcript": text,
                 "transcript_parts": parts if len(parts) > 1 else None,

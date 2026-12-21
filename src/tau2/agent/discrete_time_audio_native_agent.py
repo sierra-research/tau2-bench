@@ -84,7 +84,7 @@ from tau2.utils.transcript.linearization import (
 )
 from tau2.utils.utils import get_now
 from tau2.voice.audio_native.adapter import DiscreteTimeAdapter, create_adapter
-from tau2.voice.audio_native.tick_result import TickResult
+from tau2.voice.audio_native.tick_result import TickResult, TranscriptFragment
 from tau2.voice.pricing import compute_tick_cost
 
 # Provider type alias
@@ -380,7 +380,7 @@ class DiscreteTimeAudioNativeAgent(FullDuplexAgent[DiscreteTimeAgentState]):
         self.system_prompt = self._build_system_prompt()
 
         self.done = False
-        self._transcript_fragments: dict[str, tuple[str | None, str]] = {}
+        self._transcript_fragments: dict[str, TranscriptFragment] = {}
 
         # Audio taps for recording audio at pipeline stages
         self._agent_input_tap: Optional["AudioTap"] = None
