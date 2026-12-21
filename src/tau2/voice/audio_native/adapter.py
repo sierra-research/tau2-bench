@@ -290,6 +290,7 @@ class DiscreteTimeAdapter(ABC):
         self._buffered_agent_audio = buffer_excess_audio(result, self.bytes_per_tick)
 
         # 8. Compute proportional transcript
+        self._prepare_transcript_playback(result)
         if len(result.agent_audio_chunks) > 1 and len(result.item_ids) > 1:
             result.transcript_parts = {}
         result.proportional_transcript = get_proportional_transcript(
@@ -298,6 +299,11 @@ class DiscreteTimeAdapter(ABC):
             item_id_map=self._item_id_map,
             parts=result.transcript_parts,
         )
+
+        if result.transcript_parts and result.transcript_audible_items is not None:
+            result.proportional_transcript = result.render_parts(
+                result.transcript_parts
+            )
 
         # 9. Update skip state for next tick
         self._skip_item_id = result.skip_item_id
@@ -313,6 +319,9 @@ class DiscreteTimeAdapter(ABC):
 
         logger.info(f"Tick {tick_number} completed:\n{result.summary()}")
         return result
+
+    def _prepare_transcript_playback(self, result: TickResult) -> None:
+        """Optional per-item accounting, after cutting and capping actual playback."""
 
     @abstractmethod
     async def _execute_tick(

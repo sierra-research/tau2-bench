@@ -13,7 +13,7 @@ from typing import Any, List, Optional, Tuple
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from tau2.config import DEFAULT_TELEPHONY_RATE, TELEPHONY_ULAW_SILENCE
-from tau2.data_model.message import ToolCall
+from tau2.data_model.message import ToolCall, ordered_transcript_parts
 from tau2.data_model.transcript import LiveTranscriptTick
 from tau2.data_model.usage import UsageRecord
 from tau2.voice.utils.transcript_utils import get_proportional_text
@@ -154,6 +154,21 @@ class TickResult(BaseModel):
         exclude_if=lambda parts: not parts,
         description="Per-item fragments for a frame shared by multiple audio items",
     )
+    transcript_audible_items: list[str] | None = Field(
+        default=None,
+        exclude_if=lambda keys: keys is None,
+        description="Audible runs in playback order when different from the physical item IDs.",
+    )
+    transcript_splits: dict[str, list[int]] = Field(
+        default_factory=dict,
+        exclude_if=lambda cuts: not cuts,
+        description="Character offsets between runs of the same item in this tick",
+    )
+    transcript_revision_splits: dict[str, list[int]] = Field(
+        default_factory=dict,
+        exclude_if=lambda cuts: not cuts,
+        description="Updated offsets for an interleaved tick receiving late text",
+    )
     transcript_revisions: dict[str, str] = Field(
         default_factory=dict,
         exclude_if=lambda revisions: not revisions,
@@ -238,6 +253,13 @@ class TickResult(BaseModel):
                 return True
         return False
 
+    def render_parts(self, parts: dict[str, str]) -> str:
+        order = self.transcript_audible_items
+        if order is None:
+            order = list(parts)
+        runs = ordered_transcript_parts(parts, order, self.transcript_splits)
+        return " ".join(text for _, text in runs)
+
     def for_history(
         self, active: bool, fragments: dict[str, tuple[str | None, str]]
     ) -> "TickResult":
@@ -256,7 +278,10 @@ class TickResult(BaseModel):
             parts[ids[0]] = self.proportional_transcript
         for key, text in parts.items():
             last, pending = fragments.get(key, (None, ""))
-            if active:
+            if active and (
+                self.transcript_audible_items is None
+                or key in self.transcript_audible_items
+            ):
                 parts[key] = pending + text
                 fragments[key] = (parts[key], "")
             else:
@@ -276,7 +301,7 @@ class TickResult(BaseModel):
         # original proportional fragments intact for replay.
         if not parts:
             return self
-        text = " ".join(text for text in parts.values() if text)
+        text = self.render_parts(parts)
         if text == self.proportional_transcript and (
             len(parts) == 1 or parts == self.transcript_parts
         ):

@@ -79,7 +79,7 @@ class _RealtimeTranscript(UtteranceTranscript):
     )
 
     _last_fragment_start: int = PrivateAttr(default=0)
-    _prior_audio_end: int = PrivateAttr(default=0)
+    _prior_signal_end: int = PrivateAttr(default=0)
     _prior_text_end: int = PrivateAttr(default=0)
     _cut_text_end: int | None = PrivateAttr(default=None)
     item_status: str | None = None
@@ -89,10 +89,58 @@ class _RealtimeTranscript(UtteranceTranscript):
     # Final text does not imply that the audio stream itself has closed.
     final_transcript: bool = False
 
-    def skip_leading_silence(self, num_bytes: int) -> None:
-        """Move the initial text boundary before counting this audio packet."""
-        if self._bounds[0] == (self.audio_bytes_received, 0):
-            self._bounds[0] = (self.audio_bytes_received + num_bytes, 0)
+    # Keep all positions in wire bytes. A pause costs time inside a paired
+    # span, but cannot start the next span or own a history correction.
+    # Retain only the last audible tick's internal boundaries for late text.
+    _run_ends: list[int] = PrivateAttr(default_factory=list)
+    _run_splits: list[int] = PrivateAttr(default_factory=list)
+    _run_origin: int = PrivateAttr(default=0)
+    _span_start: int = PrivateAttr(default=0)
+    _received_signal_end: int = PrivateAttr(default=0)
+    _played_signal_end: int = PrivateAttr(default=0)
+    _input_tail: bytes = PrivateAttr(default=b"")
+    _playback_tail: bytes = PrivateAttr(default=b"")
+
+    @staticmethod
+    def _signal_bounds(data: bytes, fmt: AudioFormat) -> tuple[int, int]:
+        """Offsets of the first and past the last non-silent complete sample."""
+        if fmt.is_pcm16:
+            samples = memoryview(data)[: len(data) & ~1].cast("h")
+            first = next((i for i, s in enumerate(samples) if s), None)
+            if first is None:
+                return 0, 0
+            last = next(i for i in range(len(samples) - 1, -1, -1) if samples[i])
+            return 2 * first, 2 * (last + 1)
+        zeros = b"\x7f\xff" if fmt.is_ulaw else b"\xd5"
+        return len(data) - len(data.lstrip(zeros)), len(data.rstrip(zeros))
+
+    def receive_audio(self, data: bytes, fmt: AudioFormat) -> None:
+        offset = self.audio_bytes_received - len(self._input_tail)
+        self.add_audio(len(data))
+        data = self._input_tail + data
+        self._input_tail = data[-1:] if fmt.is_pcm16 and len(data) % 2 else b""
+        start, end = self._signal_bounds(data, fmt)
+        if end:
+            if self._received_signal_end <= self._bounds[-1][0]:
+                self._span_start = offset + start
+            self._received_signal_end = offset + end
+
+    def play_audio(self, data: bytes, fmt: AudioFormat, offset: int) -> bool:
+        offset += self.audio_bytes_played - len(self._playback_tail)
+        packet = self._playback_tail + data
+        self._playback_tail = packet[-1:] if fmt.is_pcm16 and len(packet) % 2 else b""
+        _, end = self._signal_bounds(packet, fmt)
+        if end:
+            self._played_signal_end = offset + end
+        # A split PCM sample advances the interpolation only once complete.
+        # Only its nonzero bytes actually sent in this tick can own a correction.
+        return any(data) if fmt.is_pcm16 else bool(end)
+
+    def _pair(self, end: int) -> None:
+        audio, chars = self._bounds[-1]
+        if self._span_start > audio:
+            self._bounds.append((self._span_start, chars))
+        self._bounds.append((self.audio_bytes_received - len(self._input_tail), end))
 
     def finish_item(self, status: str | None) -> None:
         """Latch an item's first terminal status before its response closes."""
@@ -123,17 +171,17 @@ class _RealtimeTranscript(UtteranceTranscript):
         # A text-only arrival just before onset can describe media still
         # in flight. Do not assign it all to an older audio-only backlog.
         if (
-            self.audio_bytes_received > audio
+            self._received_signal_end > audio
             and end > chars
             and (
-                self.audio_bytes_received > self._prior_audio_end
+                self._received_signal_end > self._prior_signal_end
                 or self.audio_ended
                 or self.confirmed
             )
         ):
-            self._bounds.append((self.audio_bytes_received, end))
+            self._pair(end)
         elif (
-            self.audio_bytes_received == audio
+            self._received_signal_end <= audio
             and self.audio_bytes_played + kept < self.audio_bytes_received
             and not self.confirmed
         ):
@@ -155,12 +203,12 @@ class _RealtimeTranscript(UtteranceTranscript):
         # how much audio this text describes. A text-only batch must not
         # seal an audio-only backlog while more media can still arrive.
         pending_text = (
-            self.audio_bytes_received > audio
-            and self.audio_bytes_received == self._prior_audio_end
+            self._received_signal_end > audio
+            and self._received_signal_end == self._prior_signal_end
             and not self.audio_ended
             and not self.confirmed
         )
-        self._prior_audio_end = self.audio_bytes_received
+        self._prior_signal_end = self._received_signal_end
         self._prior_text_end = end
         if self._cut_text_end is not None and not self.audio_ended:
             end = min(end, self._cut_text_end)
@@ -170,34 +218,66 @@ class _RealtimeTranscript(UtteranceTranscript):
         if pending_text or (stopped and not self.confirmed):
             return None
         if end > chars:
-            if self.audio_bytes_received > audio:
-                self._bounds.append((self.audio_bytes_received, end))
+            if self._received_signal_end > audio:
+                self._pair(end)
             elif self.confirmed and chars:
                 # Extend a paired span, never the initial silence boundary.
                 self._bounds[-1] = (audio, end)
 
-        if not self.confirmed or not self.audio_bytes_played or kept:
+        if not self.confirmed or not self._played_signal_end:
             return None
-        if not stopped and self.audio_bytes_played < self.audio_bytes_received:
+        # A queued silent tail has no correction slot. If only silence
+        # remains, apply late text to the previous runs before this tick.
+        if self._played_signal_end < self._received_signal_end and (
+            kept or not stopped
+        ):
             return None
+        self._update_splits()
         limit = self._played_char_limit()
         if limit <= self.transcript_chars_shown:
             return None
         self.transcript_chars_shown = limit
         return self.transcript_received[self._last_fragment_start : limit]
 
+    def start_runs(self, ends: list[int]) -> list[int]:
+        """Keep cut points for a late correction of this audible tick only."""
+        self._run_origin = self.transcript_chars_shown
+        self._run_ends = ends[:-1]
+        self._run_splits = [0] * len(self._run_ends)
+        self._update_splits()
+        return self._run_splits.copy()
+
+    def _update_splits(self) -> None:
+        # Use the full paired span denominator at an A-B-A boundary.
+        # Dividing by just the kept prefix leaks text on partial cuts.
+        for i, point in enumerate(self._run_ends):
+            if point > self._bounds[0][0]:
+                self._run_splits[i] = max(
+                    0, self._limit_at(point, point) - self._run_origin
+                )
+
     def _played_char_limit(self) -> int:
-        """Map actual unpadded playback into the current paired span."""
-        while len(self._bounds) > 1 and self._bounds[1][0] <= self.audio_bytes_played:
+        """Map playback to text, allowing a confirmed silent tail to be cut."""
+        played = self._played_signal_end
+        wire = self.audio_bytes_played
+        if self.confirmed and played and played == self._received_signal_end:
+            wire = self.audio_bytes_received
+        return self._limit_at(played, wire)
+
+    def _limit_at(self, played: int, wire: int) -> int:
+        # A successful close can repair any fully played span, even when
+        # the span ends in silence and a later span was interrupted.
+        complete = wire if self.confirmed else played
+        while len(self._bounds) > 1 and self._bounds[1][0] <= complete:
             self._bounds.popleft()
         start, shown = self._bounds[0]
-        if len(self._bounds) == 1 or self.audio_bytes_played <= start:
+        if len(self._bounds) == 1 or played <= start:
             return shown
         end, limit = self._bounds[1]
         # Byte and character offsets are integers. Float ceil can expose
         # the next character on an exact boundary (e.g. 28 / 50 * 50).
         duration = end - start
-        numerator = (self.audio_bytes_played - start) * (limit - shown)
+        numerator = (played - start) * (limit - shown)
         return shown + (numerator + duration - 1) // duration
 
     def get_transcript_for_audio(self, audio_bytes_to_play: int) -> str:
@@ -392,6 +472,41 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
             logger.error(f"Error in run_tick (tick={tick_number}): {e}")
             raise
 
+    def _prepare_transcript_playback(self, result: TickResult) -> None:
+        # The shared tick loop has already discarded interrupted and overflow
+        # bytes. Only each item's actual contribution can authorize its text.
+        offsets: dict[str, int] = {}
+        runs: list[str] = []
+        ends: dict[str, list[int]] = {}
+        for data, key in result.agent_audio_chunks:
+            tracker = self._utterance_transcripts.get(key)
+            if not key or not isinstance(tracker, _RealtimeTranscript):
+                continue
+            offset = offsets.get(key, 0)
+            offsets[key] = offset + len(data)
+            if not tracker.play_audio(data, self.audio_format, offset):
+                continue
+            if runs and runs[-1] == key:
+                ends[key][-1] = tracker._played_signal_end
+            else:
+                runs.append(key)
+                ends.setdefault(key, []).append(tracker._played_signal_end)
+        if runs != result.item_ids:
+            result.transcript_audible_items = runs
+        # If a confirmation arrives on a gap, for_history can turn pending
+        # text into a correction even while later speech is still buffered.
+        # Refresh the previous tick's character offsets for that path too.
+        for key in offsets.keys() - ends.keys():
+            tracker = self._utterance_transcripts[key]
+            if tracker.confirmed and tracker._run_ends:
+                tracker._update_splits()
+                result.transcript_revision_splits[key] = tracker._run_splits.copy()
+        for key, points in ends.items():
+            tracker = self._utterance_transcripts[key]
+            splits = tracker.start_runs(points)
+            if splits:
+                result.transcript_splits[key] = splits
+
     async def _flush_pending_tool_results(self) -> None:
         for (
             call_id,
@@ -480,6 +595,10 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
             )
             if revision is not None:
                 result.transcript_revisions[item_id] = revision
+                if tracker._run_splits:
+                    result.transcript_revision_splits[item_id] = list(
+                        tracker._run_splits
+                    )
             if tracker.confirmed:
                 result._confirmed_deltas[item_id] = tracker.transcript_received[
                     shown : tracker.transcript_chars_shown
@@ -670,7 +789,7 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
                 tracker = self._utterance_transcripts.get(item_id)
                 if isinstance(tracker, _RealtimeTranscript) and not tracker.confirmed:
                     if decoded:
-                        tracker.add_audio(len(decoded))
+                        tracker.receive_audio(decoded, self.audio_format)
                     else:
                         # A text-only suffix may arrive after the last sound.
                         # end_batch waits for an explicit successful close.
@@ -682,7 +801,7 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
                 )
             tracker = self._utterance_transcripts[item_id]
             if decoded is not None:
-                tracker.add_audio(len(decoded))
+                tracker.receive_audio(decoded, self.audio_format)
             else:
                 tracker.add_transcript(event.delta)
 

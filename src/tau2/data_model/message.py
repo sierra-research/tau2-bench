@@ -24,6 +24,26 @@ ToolRequestor = UserRole | AssistantRole
 ParticipantRole = UserRole | AssistantRole
 
 
+def ordered_transcript_parts(
+    parts: dict[str, str], order: list[str], splits: dict[str, list[int]]
+) -> list[tuple[str, str]]:
+    """Render each run in playback order, even when an item resumes in this tick."""
+    positions: dict[str, int] = {}
+    starts: dict[str, int] = {}
+    runs = []
+    for key in order:
+        text = parts.get(key, "")
+        stops = splits.get(key, ())
+        i = positions.get(key, 0)
+        stop = stops[i] if i < len(stops) else len(text)
+        fragment = text[starts.get(key, 0) : stop]
+        if fragment:
+            runs.append((key, fragment))
+        starts[key] = stop
+        positions[key] = i + 1
+    return runs
+
+
 class SystemMessage(BaseModel):
     """
     A system message.
