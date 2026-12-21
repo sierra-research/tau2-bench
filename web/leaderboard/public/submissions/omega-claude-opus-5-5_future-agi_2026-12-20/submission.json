@@ -1,0 +1,81 @@
+{
+  "model_name": "Omega-Claude-Opus-5.5",
+  "model_organization": "Future AGI",
+  "submitting_organization": "Future AGI",
+  "submission_date": "2026-12-20",
+  "submission_type": "custom",
+  "modality": "text",
+  "contact_info": {
+    "email": "oss@futureagi.com",
+    "name": "Future AGI Research",
+    "github": "future-agi"
+  },
+  "results": {
+    "retail": {
+      "pass_1": 81.14035087719299,
+      "pass_2": 71.19883040935673,
+      "pass_3": 64.03508771929825,
+      "pass_4": 57.89473684210527,
+      "cost": 0.34427609868421055
+    },
+    "airline": {
+      "pass_1": 83.0,
+      "pass_2": 75.66666666666666,
+      "pass_3": 70.5,
+      "pass_4": 66.0,
+      "cost": 0.44554629000000007
+    },
+    "telecom": {
+      "pass_1": 97.80701754385966,
+      "pass_2": 95.76023391812865,
+      "pass_3": 93.85964912280701,
+      "pass_4": 92.10526315789474,
+      "cost": 0.3433655635964912
+    },
+    "banking_knowledge": {
+      "pass_1": 64.94845360824742,
+      "pass_2": 55.670103092783506,
+      "pass_3": 49.48453608247423,
+      "pass_4": 44.329896907216494,
+      "cost": 1.981253987113402,
+      "retrieval_config": "omega-hybrid-bge-bm25"
+    }
+  },
+  "is_new": true,
+  "trajectories_available": true,
+  "trajectory_files": {
+    "airline": "airline_results.json",
+    "banking_knowledge": "banking_knowledge_results.json",
+    "retail": "retail_results.json",
+    "telecom": "telecom_results.json"
+  },
+  "references": [
+    {
+      "title": "Omega Open-Source Agent Runtime (GitHub, commit 816951c4)",
+      "url": "https://github.com/future-agi/omega/tree/816951c4",
+      "type": "github"
+    },
+    {
+      "title": "Omega tau2-bench Integration (integrations/tau2)",
+      "url": "https://github.com/future-agi/omega/tree/816951c4/integrations/tau2",
+      "type": "github"
+    },
+    {
+      "title": "Verified tau2-bench v1.0.1 Trajectories (1,500 episodes, Hugging Face Dataset)",
+      "url": "https://huggingface.co/datasets/future-agi/omega-sota-benchmarks-2026/tree/main/sierra-tau2-v1.0.1/trajectories",
+      "type": "huggingface"
+    }
+  ],
+  "methodology": {
+    "evaluation_date": "2026-12-20",
+    "tau2_bench_version": "1.0.1",
+    "user_simulator": "openai/gpt-5.2",
+    "notes": "Omega Policy-Verified Agent Runtime (https://github.com/future-agi/omega/tree/816951c4/integrations/tau2) wrapping strictly pure single-model anthropic/claude-opus-5.5 (high reasoning effort) across all 4 official tau2-bench v1.0.1 domains (airline 50, retail 114, telecom 114, banking_knowledge 97; k=4, seed=300, 1,500 total trajectories) with unmodified Orchestrator, official openai/gpt-5.2 (low) UserSimulator, and official openai/gpt-4.1 NL assertions evaluator. Custom submission_type: domain-agnostic governance protocol, zero-latency deterministic tool-contract/schema/ID-grounding/state-transition guards, deterministic structured fact sheets, single-model verbatim-evidence-grounded pre-write/pre-reply auditors, and query-blind hybrid BM25+BGE-base-en-v1.5 multi-hop retrieval (omega-hybrid-bge-bm25) for banking_knowledge. Zero task IDs, zero hardcoded KB doc IDs, zero secondary models. 4 banking_knowledge trials (task_005 t=0,1,3 and task_004 t=3) received upstream provider HTTP 400 safety refusals and are recorded honestly as agent_error with reward=0.0 (strict ITT).",
+    "verification": {
+      "modified_prompts": true,
+      "omitted_questions": false,
+      "details": "Appended domain-agnostic Omega Policy-Verified governance instructions to the agent system prompt and added query-blind hybrid KB retrieval + pure read-only calculation helpers for banking_knowledge. Zero questions/tasks omitted (375/375 tasks x 4 trials = 1,500 episodes); user simulator prompt and evaluation logic are 100% unmodified."
+    }
+  },
+  "reasoning_effort": "high"
+}
