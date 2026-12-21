@@ -1,0 +1,70 @@
+{
+  "model_name": "Omega-Claude-Opus-5.5",
+  "model_organization": "Future AGI",
+  "submitting_organization": "Future AGI",
+  "submission_date": "2026-12-20",
+  "submission_type": "custom",
+  "modality": "text",
+  "contact_info": {
+    "email": "oss@futureagi.com",
+    "name": "Future AGI Research",
+    "github": "future-agi"
+  },
+  "results": {
+    "retail": {
+      "pass_1": 81.14035087719299,
+      "pass_2": 71.19883040935673,
+      "pass_3": 64.03508771929825,
+      "pass_4": 57.89473684210527,
+      "cost": 0.34427609868421055
+    },
+    "airline": {
+      "pass_1": 83.0,
+      "pass_2": 75.66666666666666,
+      "pass_3": 70.5,
+      "pass_4": 66.0,
+      "cost": 0.44554629000000007
+    },
+    "telecom": {
+      "pass_1": 97.80701754385966,
+      "pass_2": 95.76023391812865,
+      "pass_3": 93.85964912280701,
+      "pass_4": 92.10526315789474,
+      "cost": 0.3433655635964912
+    },
+    "banking_knowledge": {
+      "pass_1": 64.94845360824742,
+      "pass_2": 55.670103092783506,
+      "pass_3": 49.48453608247423,
+      "pass_4": 44.329896907216494,
+      "cost": 1.981253987113402,
+      "retrieval_config": "omega-hybrid-bge-bm25"
+    }
+  },
+  "is_new": true,
+  "trajectories_available": false,
+  "references": [
+    {
+      "title": "Omega Open-Source Agent Runtime (GitHub, commit 816951c4)",
+      "url": "https://github.com/future-agi/omega/tree/816951c4",
+      "type": "github"
+    },
+    {
+      "title": "Omega tau2-bench Integration (integrations/tau2)",
+      "url": "https://github.com/future-agi/omega/tree/816951c4/integrations/tau2",
+      "type": "github"
+    }
+  ],
+  "methodology": {
+    "evaluation_date": "2026-12-20",
+    "tau2_bench_version": "1.0.1",
+    "user_simulator": "openai/gpt-5.2",
+    "notes": "Custom (unverified) submission: Omega Agent Runtime (https://github.com/future-agi/omega/tree/816951c4/integrations/tau2, v1.8.3+10) with governance instructions and deterministic guards wrapping anthropic/claude-opus-5.5 (high reasoning effort) plus a local BGE-base-en-v1.5 retrieval embedder (omega-hybrid-bge-bm25) for banking_knowledge across all 4 tau2-bench v1.0.1 domains (airline 50, retail 114, telecom 114, banking_knowledge 97; k=4, seed=300, 1,500 episodes) using openai/gpt-5.2 (low) UserSimulator (matching Sierra leaderboard rows rather than repo default) and openai/gpt-4.1 NL assertions evaluator. Pooled all-375 tasks (trial 0): no statistically significant overall effect (+1.33 pp, 95% CI [-2.67, +5.07], p=0.597 vs OFF); banking_knowledge +12.37 pp (p=0.0501, n.s.); retail/airline/telecom micro -2.52 pp (macro -2.43 pp, p=0.230, n.s.). 15 tasks (dev15) from the benchmark were used during iteration. Agent calls were routed through CLIProxyAPI v8.0.67 (not direct Anthropic API); wire capture confirmed default auto Claude OAuth cloaking prepends an x-anthropic-billing-header block, 'You are Claude Code, Anthropic's official CLI for Claude.', and a <system-reminder> currentDate block. Reported costs are estimated list-price equivalents (not direct spend; llm_router.py at run time used $0.40/M = 2x list cache-read fallback for Opus 5.5; fix pending in future-agi/omega#698). 4 banking_knowledge trials (task_005 trials 0, 1, 3; task_004 trial 3) received upstream HTTP 400 safety refusals and are scored 0.0 (strict ITT). Trajectories are currently archived in a private repo pending dataset remediation.",
+    "verification": {
+      "modified_prompts": true,
+      "omitted_questions": false,
+      "details": "Appended domain-agnostic Omega governance instructions to the agent system prompt, added query-blind hybrid BM25+BGE-base-en-v1.5 retrieval and read-only calculation helpers for banking_knowledge, and routed agent requests through CLIProxyAPI v8.0.67 whose default auto cloaking prepends Claude-Code identity/billing system blocks and a currentDate user reminder. Zero tasks omitted (375/375 x 4 = 1,500 episodes); scored with upstream tau2-bench v1.0.1 evaluator using openai/gpt-5.2 (low) UserSimulator and openai/gpt-4.1 NL assertions evaluator."
+    }
+  },
+  "reasoning_effort": "high"
+}
