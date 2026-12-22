@@ -169,21 +169,25 @@ def _only_assertion(task, func_name):
 
 
 @pytest.mark.parametrize(
-    "mms_works,amount_right",
+    "mms_works,gb_amount",
     [
-        pytest.param(True, True, id="gold"),
-        pytest.param(True, False, id="wrong_amount_only"),
-        pytest.param(False, True, id="mms_broken_only"),
-        pytest.param(False, False, id="both_broken"),
+        pytest.param(True, None, id="gold"),
+        pytest.param(True, 1.0, id="wrong_amount_only"),
+        # More than requested must fail too: an "at least the requested
+        # amount" check would wrongly pass this run.
+        pytest.param(True, 3.0, id="too_much_amount_only"),
+        pytest.param(False, None, id="mms_broken_only"),
+        pytest.param(False, 1.0, id="both_broken"),
     ],
 )
-def test_mms_and_refuel_amount_are_both_required(mms_works, amount_right):
+def test_mms_and_refuel_amount_are_both_required(mms_works, gb_amount):
     task = TASKS[MMS_AND_REFUEL_TASK]
     actions = gold_actions(task)
     assert actions[GRANT_SMS_PERMISSION].name == "grant_app_permission"
     assert actions[REFUEL].name == "refuel_data"
+    amount_right = gb_amount is None
     if not amount_right:
-        actions = with_argument(actions, REFUEL, "gb_amount", 1.0)
+        actions = with_argument(actions, REFUEL, "gb_amount", gb_amount)
     if not mms_works:
         actions = drop(actions, GRANT_SMS_PERMISSION)
 
