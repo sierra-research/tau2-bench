@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from typing import Optional
 
 from tau2.data_model.message import (
@@ -5,12 +6,24 @@ from tau2.data_model.message import (
     Message,
     Tick,
     ToolCall,
+    ToolMessage,
     UserMessage,
 )
 from tau2.data_model.simulation import ActionCheck, RewardInfo
 from tau2.data_model.tasks import Action, RewardType, Task
 from tau2.environment.toolkit import ToolType
 from tau2.evaluator.evaluator_base import EvaluatorBase
+
+
+def _without_rejected_calls(
+    tool_calls: list[ToolCall], tool_results: Iterable[ToolMessage]
+) -> list[ToolCall]:
+    rejected = {
+        (result.id, result.requestor)
+        for result in tool_results
+        if result.execution_status == "rejected"
+    }
+    return [call for call in tool_calls if (call.id, call.requestor) not in rejected]
 
 
 def _check_actions(
@@ -33,7 +46,10 @@ def _check_actions(
     for gold_action in golden_actions:
         found = False
         for pred_tool_call in predicted_tool_calls:
-            if gold_action.compare_with_tool_call(pred_tool_call):
+            if (
+                gold_action.requestor == pred_tool_call.requestor
+                and gold_action.compare_with_tool_call(pred_tool_call)
+            ):
                 found = True
                 break
         if found:
@@ -111,7 +127,7 @@ class ActionEvaluator(EvaluatorBase[Message]):
     @classmethod
     def extract_tool_calls(cls, full_trajectory: list[Message]) -> list[ToolCall]:
         """
-        Extract all tool calls from a message trajectory.
+        Extract tool calls that the orchestrator did not reject.
 
         Args:
             full_trajectory: List of messages from the simulation.
@@ -126,7 +142,14 @@ class ActionEvaluator(EvaluatorBase[Message]):
                 or isinstance(message, UserMessage)
             ) and message.is_tool_call():
                 tool_calls.extend(message.tool_calls)
-        return tool_calls
+        return _without_rejected_calls(
+            tool_calls,
+            (
+                message
+                for message in full_trajectory
+                if isinstance(message, ToolMessage)
+            ),
+        )
 
     @classmethod
     def evaluate_actions(
@@ -202,7 +225,7 @@ class FullDuplexActionEvaluator(EvaluatorBase[Tick]):
     @classmethod
     def extract_tool_calls(cls, full_trajectory: list[Tick]) -> list[ToolCall]:
         """
-        Extract all tool calls from a tick trajectory.
+        Extract tool calls that the orchestrator did not reject.
 
         Args:
             full_trajectory: List of Tick objects from full-duplex simulation.
@@ -211,10 +234,13 @@ class FullDuplexActionEvaluator(EvaluatorBase[Tick]):
             List of ToolCall objects (user tool calls first, then agent tool calls per tick).
         """
         tool_calls: list[ToolCall] = []
+        tool_results: list[ToolMessage] = []
         for tick in full_trajectory:
             tool_calls.extend(tick.user_tool_calls)
             tool_calls.extend(tick.agent_tool_calls)
-        return tool_calls
+            tool_results.extend(tick.user_tool_results)
+            tool_results.extend(tick.agent_tool_results)
+        return _without_rejected_calls(tool_calls, tool_results)
 
     @classmethod
     def evaluate_actions(
