@@ -1,4 +1,4 @@
-"""Discrete-time adapter for the MiniCPM-o5 realtime endpoint.
+"""Discrete-time adapter for the MiniCPM-o 5.5 realtime endpoint.
 
 Tick audio (8 kHz μ-law telephony) is converted to 16 kHz PCM16, buffered
 into 1 s units and sent as float32 `input.append` frames. Model audio comes

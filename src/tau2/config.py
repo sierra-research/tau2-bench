@@ -308,7 +308,7 @@ DEFAULT_AUDIO_NATIVE_MODELS = {
     "resia_fullplex": DEFAULT_RESIA_FULLPLEX_MODEL,
     "apriel": DEFAULT_APRIEL_MODEL,
     "smallest": DEFAULT_SMALLEST_MODEL,
-    "minicpm_o5": "MiniCPM-o-5.0",
+    "minicpm_o5": "MiniCPM-o-5.5",
     "livekit": "dummy",
 }
 

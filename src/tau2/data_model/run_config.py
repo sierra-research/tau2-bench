@@ -113,7 +113,7 @@ class AudioNativeConfig(BaseModel):
         "minicpm_o5",
     ] = Field(
         default=DEFAULT_AUDIO_NATIVE_PROVIDER,
-        description="Audio native API provider: 'openai' (OpenAI Realtime), 'openai_live' (OpenAI Live), 'gemini' (Gemini Live), 'xai' (xAI Grok Voice Agent), 'nova' (Amazon Nova Sonic), 'qwen' (Alibaba Qwen Omni), 'avartha_pipecat' (hosted Avartha agent over Pipecat SmallWebRTC), 'phonic' (Phonic 1), 'apriel' (Apriel Voice realtime), 'smallest' (Smallest AI Hydra), 'launa' (Salesforce Launa), 'resia_fullplex' (Resia Fullplex 1), 'livekit' (LiveKit cascaded STT→LLM→TTS), or 'minicpm_o5' (ModelBest MiniCPM-o 5.0 realtime)",
+        description="Audio native API provider: 'openai' (OpenAI Realtime), 'openai_live' (OpenAI Live), 'gemini' (Gemini Live), 'xai' (xAI Grok Voice Agent), 'nova' (Amazon Nova Sonic), 'qwen' (Alibaba Qwen Omni), 'avartha_pipecat' (hosted Avartha agent over Pipecat SmallWebRTC), 'phonic' (Phonic 1), 'apriel' (Apriel Voice realtime), 'smallest' (Smallest AI Hydra), 'launa' (Salesforce Launa), 'resia_fullplex' (Resia Fullplex 1), 'livekit' (LiveKit cascaded STT→LLM→TTS), or 'minicpm_o5' (ModelBest MiniCPM-o 5.5 realtime)",
     )
 
     transcription_language: Optional[str] = Field(

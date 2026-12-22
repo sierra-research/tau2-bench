@@ -1,4 +1,4 @@
-"""MiniCPM-o 5.0 (ModelBest) realtime WebSocket client.
+"""MiniCPM-o 5.5 (ModelBest) realtime WebSocket client.
 
 Implements the O5 Realtime wire protocol: `session.init` wrapped as
 `{type, payload}`, 16 kHz float32 uplink units through `input.append`,
@@ -33,7 +33,7 @@ except ImportError:  # pragma: no cover - older websockets
 
 INPUT_RATE = 16000
 OUTPUT_RATE = 24000
-DEFAULT_MODEL = "MiniCPM-o-5.0"
+DEFAULT_MODEL = "MiniCPM-o-5.5"
 # Environment variables (TAU2_O5_URL, TAU2_O5_REF_AUDIO, TAU2_O5_QUEUE_TIMEOUT_S,
 # TAU2_O5_PROTOCOL) are resolved at runtime — never at import time — so values
 # loaded later (dotenv, test fixtures) take effect.

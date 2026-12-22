@@ -1,12 +1,12 @@
-# MiniCPM-o 5.0 Provider (ModelBest)
+# MiniCPM-o 5.5 Provider (ModelBest)
 
-An audio-native provider for **MiniCPM-o 5.0** realtime voice endpoints,
+An audio-native provider for **MiniCPM-o 5.5** realtime voice endpoints,
 developed by [ModelBest](https://modelbest.cn) (面壁智能).
 
 ## Overview
 
 This is a **transport adapter** that connects the τ-bench discrete-time
-simulation loop to a MiniCPM-o 5.0 compatible realtime voice agent via
+simulation loop to a MiniCPM-o 5.5 compatible realtime voice agent via
 WebSocket. The endpoint is expected to handle its own ASR, TTS, and
 internal orchestration behind a single WebSocket connection.
 
@@ -14,7 +14,7 @@ internal orchestration behind a single WebSocket connection.
 
 | Environment variable | Description | Default |
 |---|---|---|
-| `TAU2_O5_URL` | WebSocket URL of the MiniCPM-o 5.0 endpoint | *(required)* |
+| `TAU2_O5_URL` | WebSocket URL of the MiniCPM-o 5.5 endpoint | *(required)* |
 | `TAU2_O5_GATEWAY_TOKEN` | Bearer token for authentication | *(required)* |
 | `TAU2_O5_PROTOCOL` | Protocol version (`"4"` or `"5"`) | `"5"` |
 | `TAU2_O5_REF_AUDIO` | Path to a 16 kHz mono WAV reference voice | *(optional)* |
@@ -27,7 +27,7 @@ export TAU2_O5_URL=wss://your-minicpm-endpoint.example.com/v1/realtime
 export TAU2_O5_GATEWAY_TOKEN=your-token
 
 tau2 run --audio-native --audio-native-provider minicpm_o5 \
-  --audio-native-model MiniCPM-o-5.0 --domain airline
+  --audio-native-model MiniCPM-o-5.5 --domain airline
 ```
 
 ## Wire protocol summary
