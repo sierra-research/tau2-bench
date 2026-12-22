@@ -147,3 +147,50 @@ def test_full_task_set_gold_replays_and_doing_nothing_fails():
         if agent_write_indices(_ENV, task) and deterministic_reward(DOMAIN, task, []):
             failures.append(("nothing", task.id))
     assert failures == []
+
+
+# A task whose reward needs two independent outcomes: MMS works (user side,
+# fixed by granting the messaging app the SMS permission at index 3) and the
+# agent refuels the right amount (index 4). Each broken run must fail on its
+# own assertion, so neither check can hide behind the other.
+MMS_AND_REFUEL_TASK = "[mms_issue]bad_wifi_calling|break_apn_mms_setting|break_app_sms_permission|data_usage_exceeded[PERSONA:Hard]"
+GRANT_SMS_PERMISSION, REFUEL = 3, 4
+
+
+def _only_assertion(task, func_name):
+    """The task graded on the one env assertion with this function name."""
+    narrowed = task.model_copy(deep=True)
+    criteria = narrowed.evaluation_criteria
+    criteria.env_assertions = [
+        a for a in criteria.env_assertions if a.func_name == func_name
+    ]
+    assert len(criteria.env_assertions) == 1, func_name
+    return narrowed
+
+
+@pytest.mark.parametrize(
+    "mms_works,amount_right",
+    [
+        pytest.param(True, True, id="gold"),
+        pytest.param(True, False, id="wrong_amount_only"),
+        pytest.param(False, True, id="mms_broken_only"),
+        pytest.param(False, False, id="both_broken"),
+    ],
+)
+def test_mms_and_refuel_amount_are_both_required(mms_works, amount_right):
+    task = TASKS[MMS_AND_REFUEL_TASK]
+    actions = gold_actions(task)
+    assert actions[GRANT_SMS_PERMISSION].name == "grant_app_permission"
+    assert actions[REFUEL].name == "refuel_data"
+    if not amount_right:
+        actions = with_argument(actions, REFUEL, "gb_amount", 1.0)
+    if not mms_works:
+        actions = drop(actions, GRANT_SMS_PERMISSION)
+
+    mms = _only_assertion(task, "assert_can_send_mms")
+    amount = _only_assertion(task, "assert_data_refueling_amount")
+    assert deterministic_reward(DOMAIN, mms, actions) == float(mms_works)
+    assert deterministic_reward(DOMAIN, amount, actions) == float(amount_right)
+    assert deterministic_reward(DOMAIN, task, actions) == float(
+        mms_works and amount_right
+    )
