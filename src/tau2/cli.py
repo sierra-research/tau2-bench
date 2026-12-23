@@ -293,6 +293,7 @@ def add_run_args(parser):
             "phonic",
             "apriel",
             "smallest",
+            "digiself",
             "livekit",
             "launa",
             "resia_fullplex",
@@ -337,7 +338,7 @@ def add_run_args(parser):
         action=argparse.BooleanOptionalAction,
         default=None,
         help="Run user LLM/TTS generation without blocking audio ticks. "
-        "Defaults to enabled for openai_live and avartha_pipecat and disabled for "
+        "Defaults to enabled for openai_live, avartha_pipecat and digiself and disabled for "
         "other providers. "
         "Use --no-realtime-generation to disable.",
     )

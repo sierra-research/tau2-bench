@@ -12,6 +12,7 @@ const ORG_LOGOS = {
   'NVIDIA': 'Logo-nvidia-transparent-PNG.png',
   'Avartha': 'avartha-logo.svg',
   'smallest.ai': 'smallest-logo.svg',
+  'EmbodyMe': 'digiself-logo.svg',
   'Moonshot AI': null, // emoji fallback
 }
 
@@ -29,6 +30,7 @@ const ORG_TINT = {
   'Distyl AI': '#7C3AED',
   'Avartha': '#18171C',
   'smallest.ai': '#000000',
+  'EmbodyMe': '#0094DE',
 }
 
 const ORG_EMOJI = {

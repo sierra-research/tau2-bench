@@ -19,6 +19,7 @@ tau2 run --domain retail --audio-native --num-tasks 1 --verbose-logs
 | Google Gemini Live | `--audio-native-provider gemini` | `GEMINI_API_KEY` (or Vertex AI credentials) |
 | xAI Grok Voice | `--audio-native-provider xai` | `XAI_API_KEY` |
 | Avartha (Pipecat RTVI) | `--audio-native-provider avartha_pipecat` | A hosted agent URL and `AVARTHA_API_KEY` |
+| DigiSelf Speech to Speech | `--audio-native-provider digiself` | `DIGISELF_API_KEY` and `DIGISELF_VOICE` |
 
 The default provider is `openai`. Use `--audio-native-model` to override the default model for a provider.
 
@@ -140,5 +141,6 @@ See the [Voice Persona Setup Guide](../../../docs/voice-personas.md) for step-by
 | `XAI_API_KEY` | xAI Grok Voice provider |
 | `ELEVENLABS_API_KEY` | User simulator TTS (synthesis) |
 | `AVARTHA_API_KEY` | Avartha hosted-agent calls (`--audio-native-provider avartha_pipecat`) |
+| `DIGISELF_API_KEY`, `DIGISELF_VOICE` | DigiSelf Speech to Speech calls (`--audio-native-provider digiself`): the key and the agent's voice ID |
 | `DEEPGRAM_API_KEY` | Transcription (Deepgram nova-2, nova-3) |
 | `TAU2_VOICE_ID_<LANG>_<PERSONA>` | Custom voice ID overrides (see [Voice Persona Setup](../../../docs/voice-personas.md)) |
