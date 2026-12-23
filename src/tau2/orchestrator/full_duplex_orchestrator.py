@@ -547,7 +547,10 @@ class FullDuplexOrchestrator(BaseOrchestrator[StreamingAgentT, StreamingUserT, T
         Check for full-duplex specific termination conditions.
 
         Checks max_steps, max_errors, and timeout after each tick.
+        An episode that already ended in this tick keeps its termination reason.
         """
+        if self.done:
+            return
         if self.step_count >= self.max_steps:
             self.done = True
             self.termination_reason = TerminationReason.MAX_STEPS
