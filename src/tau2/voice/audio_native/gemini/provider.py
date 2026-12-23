@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from tau2.config import (
     DEFAULT_GEMINI_INPUT_SAMPLE_RATE,
+    DEFAULT_GEMINI_LIVE_INTERACTIONS_MODELS,
     DEFAULT_GEMINI_LOCATION,
     DEFAULT_GEMINI_MODEL,
     DEFAULT_GEMINI_OUTPUT_SAMPLE_RATE,
@@ -35,6 +36,7 @@ from tau2.voice.audio_native.gemini.events import (
     GeminiInputTranscriptionEvent,
     GeminiInterruptionEvent,
     GeminiSessionResumptionEvent,
+    GeminiSpeechStartedEvent,
     GeminiTextDeltaEvent,
     GeminiTurnCompleteEvent,
     GeminiUnknownEvent,
@@ -49,6 +51,32 @@ GEMINI_INPUT_SAMPLE_RATE = DEFAULT_GEMINI_INPUT_SAMPLE_RATE
 GEMINI_OUTPUT_SAMPLE_RATE = DEFAULT_GEMINI_OUTPUT_SAMPLE_RATE
 GEMINI_INPUT_BYTES_PER_SECOND = GEMINI_INPUT_SAMPLE_RATE * 2  # 16-bit = 2 bytes
 GEMINI_OUTPUT_BYTES_PER_SECOND = GEMINI_OUTPUT_SAMPLE_RATE * 2
+
+
+GEMINI_LIVE_PROTOCOLS = ("bidi", "iapi")
+
+
+def resolve_gemini_live_protocol(
+    model: Optional[str], protocol: Optional[str] = None
+) -> str:
+    """Return the Gemini Live wire protocol for `model`.
+
+    "bidi" is the Live API (BidiGenerateContent) through google-genai; "iapi" is
+    the Live Interactions API (`/v1beta/interactions/live`). An explicit
+    `protocol` wins, then the GEMINI_LIVE_PROTOCOL environment variable, then
+    "iapi" for models served only by the Live Interactions API
+    (DEFAULT_GEMINI_LIVE_INTERACTIONS_MODELS), else "bidi".
+    """
+    resolved = (protocol or os.getenv("GEMINI_LIVE_PROTOCOL") or "").strip().lower()
+    if not resolved:
+        name = (model or "").strip().lower().removeprefix("models/")
+        resolved = "iapi" if name in DEFAULT_GEMINI_LIVE_INTERACTIONS_MODELS else "bidi"
+    if resolved not in GEMINI_LIVE_PROTOCOLS:
+        raise ValueError(
+            f"Unknown Gemini Live protocol {resolved!r}; "
+            f"expected one of {GEMINI_LIVE_PROTOCOLS}"
+        )
+    return resolved
 
 
 def require_extended_thinking_sdk(model: str) -> None:
@@ -192,6 +220,7 @@ class GeminiLiveProvider:
         max_resumptions: int = 3,
         resume_only_on_timeout: bool = True,
         transcription_language_codes: Optional[List[str]] = None,
+        gemini_live_protocol: Optional[str] = None,
     ):
         """Initialize the Gemini Live provider.
 
@@ -221,6 +250,10 @@ class GeminiLiveProvider:
             transcription_language_codes: BCP-47 language hints for input audio
                 transcription. Defaults to DEFAULT_GEMINI_TRANSCRIPTION_LANGUAGE_CODES.
                 Pass an empty list to use automatic language detection.
+            gemini_live_protocol: "bidi" (Live API through google-genai) or
+                "iapi" (Live Interactions API through
+                tau2.voice.audio_native.gemini.interactions_live; API key auth
+                only). None resolves it with `resolve_gemini_live_protocol`.
 
         Raises:
             ValueError: If no credentials are available.
@@ -338,6 +371,9 @@ class GeminiLiveProvider:
             else list(DEFAULT_GEMINI_TRANSCRIPTION_LANGUAGE_CODES)
         )
         self.input_sample_rate = input_sample_rate or GEMINI_INPUT_SAMPLE_RATE
+        self.gemini_live_protocol = resolve_gemini_live_protocol(
+            self.model, gemini_live_protocol
+        )
 
         self._client = None
         self._session = None
@@ -365,6 +401,32 @@ class GeminiLiveProvider:
         self._reconnect_at_turn_boundary: bool = False
         self._reconnect_deadline: Optional[float] = None
         self._pending_reconnection: bool = False
+
+    def _create_iapi_session(self, config: Any) -> Any:
+        """Create a Live Interactions API session (gemini_live_protocol="iapi").
+
+        Returns an async context manager that behaves like the google-genai
+        Live session, so the rest of the provider is unchanged. The session
+        reattaches to its interaction by itself (`interaction.connect`); it
+        never reports a resumption handle or GoAway, so the provider's own
+        session-resumption path does not run in this mode.
+        """
+        if self.use_vertex_ai or not self.api_key:
+            raise ValueError(
+                "The Gemini Live Interactions API needs GEMINI_API_KEY "
+                "(Vertex AI is not supported)."
+            )
+        from tau2.voice.audio_native.gemini.interactions_live.session import (
+            InteractionsLiveSession,
+        )
+
+        return InteractionsLiveSession(
+            model=self.model,
+            config=config,
+            api_key=self.api_key,
+            input_mime_type=f"audio/pcm;rate={self.input_sample_rate}",
+            store=False,
+        )
 
     @property
     def client(self):
@@ -575,9 +637,12 @@ class GeminiLiveProvider:
 
             # Connect to the API - IMPORTANT: keep reference to context manager
             # The context manager holds the lifecycle, session is just the inner object
-            self._session_context_manager = self.client.aio.live.connect(
-                model=self.model, config=config
-            )
+            if self.gemini_live_protocol == "iapi":
+                self._session_context_manager = self._create_iapi_session(config)
+            else:
+                self._session_context_manager = self.client.aio.live.connect(
+                    model=self.model, config=config
+                )
             self._session = await self._session_context_manager.__aenter__()
 
             # NOTE: We don't start the receive loop here. It starts lazily
@@ -710,6 +775,16 @@ class GeminiLiveProvider:
         except RuntimeError:  # no running loop (called from sync context)
             return False
         return now >= self._reconnect_deadline
+
+    @property
+    def is_continuous_audio(self) -> bool:
+        """Whether the active session streams continuous output audio."""
+        return bool(getattr(self._session, "is_continuous_audio", False))
+
+    @property
+    def live_session_id(self) -> Optional[str]:
+        """Stable session identifier for continuous-audio transcript grouping."""
+        return getattr(self._session, "interaction_id", None) or self.session_id
 
     @property
     def needs_reconnection(self) -> bool:
@@ -1550,6 +1625,17 @@ class GeminiLiveProvider:
                             transcript=transcription.text,
                         )
                     )
+        # Check for voice_activity (e.g. Live Interactions SPEECH_STARTED or
+        # Live API ACTIVITY_START)
+        voice_activity = getattr(response, "voice_activity", None)
+        if voice_activity is not None:
+            va_type = getattr(voice_activity, "voice_activity_type", None) or getattr(
+                voice_activity, "type", None
+            )
+            va_name = str(getattr(va_type, "value", va_type) or "").upper()
+            if va_name in ("SPEECH_STARTED", "START_OF_SPEECH", "ACTIVITY_START"):
+                events.append(GeminiSpeechStartedEvent(type="speech_started"))
+
         # Check for usage metadata (token counts for billing)
         usage_metadata = getattr(response, "usage_metadata", None)
         if usage_metadata is not None:
