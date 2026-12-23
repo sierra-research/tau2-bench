@@ -23,8 +23,8 @@ export DIGISELF_VOICE=<voice-id>   # required
 | `DIGISELF_REALTIME_URL` | The API's WebSocket URL (default `wss://realtime-agent.digiself.tech/v1/realtime`). `ws://` is accepted only for a local server, so the key never travels in plaintext |
 | `DIGISELF_SESSION_EXTRA` | A JSON object merged into the call's `session.update`, for experiments against a server that accepts further settings. A released run sets none; the run records the value |
 
-`--audio-native-model` is a label recorded with the results (`digiself-voice-1`
-by default); the API has one model, so the label is not sent.
+`--audio-native-model` selects the model (`digiself-voice-1` by default). It is
+sent as `model` in the URL and recorded with the results.
 `--reasoning-effort` selects the session's `intelligence_level`: `high` (the
 default) and `xhigh` select `high`, lower values select `standard`. The run's
 language is sent as the session's `language` (`en` unless `--language` says

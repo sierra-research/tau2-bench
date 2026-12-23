@@ -25,7 +25,7 @@ import asyncio
 import json
 import os
 from typing import Any, Dict, List, Optional
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import websockets
 from loguru import logger
@@ -93,6 +93,16 @@ def validate_url(url: str) -> str:
     return url
 
 
+def url_with_model(url: str, model: Optional[str]) -> str:
+    """The URL with ``?model=``, unless it names a model already."""
+    parts = urlsplit(url)
+    query = parse_qsl(parts.query, keep_blank_values=True)
+    if not model or any(key == "model" for key, _ in query):
+        return url
+    query.append(("model", model))
+    return urlunsplit(parts._replace(query=urlencode(query)))
+
+
 def format_tools(tools: List[Tool]) -> List[Dict[str, Any]]:
     """τ-bench tools as ``{"type":"function", name, description, parameters}``."""
     out: List[Dict[str, Any]] = []
@@ -128,6 +138,7 @@ class DigiSelfProvider:
         url: Optional[str] = None,
         api_key: Optional[str] = None,
         voice: Optional[str] = None,
+        model: Optional[str] = None,
         intelligence_level: Optional[str] = None,
         language: Optional[str] = None,
         handshake_timeout_s: float = DEFAULT_DIGISELF_HANDSHAKE_TIMEOUT_SECONDS,
@@ -139,6 +150,8 @@ class DigiSelfProvider:
             url: The API's WebSocket URL.
             api_key: Sent as ``Authorization: Bearer`` (required).
             voice: The agent's voice, a DigiSelf voice ID (required).
+            model: Sent as ``model`` in the URL; None leaves the choice to the
+                server.
             intelligence_level: Sent as the session's ``intelligence_level``
                 ("standard" or "high"); None leaves the choice to the server.
             language: The call's language (``en`` when None).
@@ -152,6 +165,7 @@ class DigiSelfProvider:
         self.url = url.strip()
         self.api_key = api_key.strip()
         self.voice = voice.strip()
+        self.model = model
         self.intelligence_level = intelligence_level
         self.language = session_language(language)
         self.handshake_timeout_s = handshake_timeout_s
@@ -218,7 +232,7 @@ class DigiSelfProvider:
         self.session_id, self.last_error, self._pending = None, None, []
         self._send_lock = asyncio.Lock()
         self.ws = await _NoRedirectConnect(
-            url,
+            url_with_model(url, self.model),
             additional_headers={"Authorization": f"Bearer {self.api_key}"},
             max_size=None,
         )
@@ -235,7 +249,8 @@ class DigiSelfProvider:
             await self.disconnect()
             raise
         logger.info(
-            f"DigiSelf: session {self.session_id} ready (tools={len(tools)}, "
+            f"DigiSelf: session {self.session_id} ready "
+            f"(model={self.model or 'server default'}, tools={len(tools)}, "
             f"language={self.language}, "
             f"level={self.intelligence_level or 'server default'})"
         )

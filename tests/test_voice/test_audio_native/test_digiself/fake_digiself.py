@@ -262,6 +262,7 @@ class FakeDigiSelf:
         self.received: list[dict] = []
         self.frames: list[tuple[float, bytes]] = []  # (arrival time, audio frame)
         self.auth_headers: list[Optional[str]] = []
+        self.paths: list[str] = []  # each connection's path and query
         self.close_codes: list[Optional[int]] = []
         self.ready_at: Optional[float] = None  # when session.updated was sent
         # Called in the server loop with each client message, e.g. to answer
@@ -383,6 +384,7 @@ class FakeDigiSelf:
         self._ws = ws
         self._updates = 0
         self.auth_headers.append(ws.request.headers.get("Authorization"))
+        self.paths.append(ws.request.path)
         await ws.send(
             json.dumps({"type": "session.created", "session": {"id": SESSION_ID}})
         )

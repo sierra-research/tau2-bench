@@ -134,8 +134,8 @@ class DiscreteTimeDigiSelfAdapter(DiscreteTimeAdapter):
             tick_duration_ms: Duration of each tick in milliseconds.
             send_audio_instant: Accepted for interface compatibility; the pump
                 always streams in real time.
-            model: Label recorded with the results; the API has one model,
-                so it is not sent.
+            model: The model of the session, sent in the URL and recorded with
+                the results.
             reasoning_effort: tau2 reasoning effort, mapped to the session's
                 intelligence level (high/xhigh -> high, lower -> standard).
                 None leaves the level to the server.
@@ -226,6 +226,7 @@ class DiscreteTimeDigiSelfAdapter(DiscreteTimeAdapter):
     def provider(self) -> DigiSelfProvider:
         if self._provider is None:
             self._provider = DigiSelfProvider(
+                model=self.model,
                 intelligence_level=self.intelligence_level,
                 language=self.language,
             )

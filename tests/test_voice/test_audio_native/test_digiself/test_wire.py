@@ -21,7 +21,11 @@ from tau2.voice.audio_native.digiself import (
     DigiSelfProvider,
     DiscreteTimeDigiSelfAdapter,
 )
-from tau2.voice.audio_native.digiself.provider import redact_url, validate_url
+from tau2.voice.audio_native.digiself.provider import (
+    redact_url,
+    url_with_model,
+    validate_url,
+)
 
 from .fake_digiself import (
     API_KEY,
@@ -130,6 +134,7 @@ def test_connect_sends_the_key_and_the_session_the_benchmark_needs(adapter, serv
     }
     assert schema["parameters"]["required"] == ["order_id"]
     assert server.auth_headers == [f"Bearer {API_KEY}"]
+    assert server.paths == ["/v1/realtime?model=digiself-voice-1"]
     assert adapter.is_connected and adapter.provider.session_id == SESSION_ID
     # The caller opens the call: the agent is never asked to speak first, and
     # the session is configured once.
@@ -137,19 +142,20 @@ def test_connect_sends_the_key_and_the_session_the_benchmark_needs(adapter, serv
     assert [m["type"] for m in server.received] == ["session.update"]
 
 
-def test_the_level_and_the_call_language_reach_the_session(server, settings):
+def test_the_model_the_level_and_the_language_reach_the_server(server, settings):
     adapter, model = create_adapter(
         provider="digiself",
         tick_duration_ms=200,
-        model="my-label",
+        model="my-model",
         reasoning_effort="low",
         language="pt-BR",
     )
     adapter.connect(PROMPT, [])
     adapter.disconnect()
     session = server.received[0]["session"]
-    # The label is recorded with the results and never sent: the API has one model.
-    assert model == "my-label" and "model" not in session
+    # The model is chosen by the URL, before the session exists.
+    assert model == "my-model" and "model" not in session
+    assert server.paths == ["/v1/realtime?model=my-model"]
     assert session["intelligence_level"] == "standard"
     assert session["language"] == "pt" and session["tools"] == []
 
@@ -246,6 +252,14 @@ def test_urls_are_checked_and_redacted():
         with pytest.raises(ValueError) as e:
             validate_url(bad)
         assert "secret" not in str(e.value)
+
+
+def test_the_url_names_the_model_once():
+    url = "wss://realtime.example/v1/realtime"
+    assert url_with_model(url, "a b") == url + "?model=a+b"
+    assert url_with_model(url + "?token=x", "m") == url + "?token=x&model=m"
+    assert url_with_model(url + "?model=other", "m") == url + "?model=other"
+    assert url_with_model(url, None) == url
 
 
 def test_the_default_url_is_the_hosted_api(monkeypatch):
