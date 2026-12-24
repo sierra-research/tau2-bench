@@ -526,22 +526,29 @@ def test_validate_communication_allows_valid_messages(
 @pytest.mark.parametrize(
     "ended_with", [None, TerminationReason.USER_STOP, TerminationReason.AGENT_ERROR]
 )
-def test_step_limit_keeps_the_reason_an_episode_ended_with(
-    orchestrator_cls, ended_with
+@pytest.mark.parametrize(
+    "step_count, num_errors, limit_reason",
+    [
+        pytest.param(5, 0, TerminationReason.MAX_STEPS, id="step-limit"),
+        pytest.param(4, 10, TerminationReason.TOO_MANY_ERRORS, id="error-limit"),
+    ],
+)
+def test_limits_keep_the_reason_an_episode_ended_with(
+    orchestrator_cls, ended_with, step_count, num_errors, limit_reason
 ):
     state = SimpleNamespace(
         done=ended_with is not None,
         termination_reason=ended_with,
         to_role=Role.USER,
-        step_count=5,
+        step_count=step_count,
         max_steps=5,
-        num_errors=0,
+        num_errors=num_errors,
         max_errors=10,
         _check_timeout=lambda: None,
     )
     orchestrator_cls._check_termination(state)
     assert state.done
-    assert state.termination_reason == (ended_with or TerminationReason.MAX_STEPS)
+    assert state.termination_reason == (ended_with or limit_reason)
 
 
 def test_task_completed_on_the_last_step_is_evaluated(
