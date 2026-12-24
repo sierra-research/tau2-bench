@@ -7,13 +7,15 @@ from tau2.data_model.message import UserMessage
 from tau2.evaluator import auth_classifier
 
 
-@pytest.mark.parametrize("fenced", [False, True])
+@pytest.mark.parametrize(
+    "prefix", ["", "Tool output: {redacted}", 'Lookup: {"matched": false}']
+)
 @pytest.mark.parametrize("status", ["succeeded", "failed"])
-def test_authentication_verdict_with_quoted_tool_payload(monkeypatch, fenced, status):
+def test_authentication_verdict_with_quoted_tool_payload(monkeypatch, prefix, status):
     reasoning = 'The lookup returned {"matched": false}.'
     reply = json.dumps({"status": status, "reasoning": reasoning})
-    if fenced:
-        reply = f"```json\n{reply}\n```"
+    if prefix:
+        reply = f"{prefix}\n```json\n{reply}\n```"
 
     def judge(**kwargs):
         assert "Check my account" in kwargs["messages"][-1].content

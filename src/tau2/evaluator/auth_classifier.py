@@ -8,6 +8,7 @@ This classifier determines whether user authentication:
 """
 
 import json
+import re
 from typing import Literal, Optional
 
 from loguru import logger
@@ -87,14 +88,15 @@ def _parse_classification_response(
     response: str,
 ) -> tuple[Literal["succeeded", "failed", "not_needed"], str]:
     """Parse the LLM response into classification result."""
-    start = response.find("{")
-    if start == -1:
-        logger.warning(f"Could not find JSON in response: {response[:200]}")
-        return "not_needed", "Could not parse response"
-
-    try:
-        data, _ = json.JSONDecoder().raw_decode(response, start)
-        status = data.get("status", "not_needed")
+    decoder = json.JSONDecoder()
+    for match in re.finditer(r"\{", response):
+        try:
+            data, _ = decoder.raw_decode(response, match.start())
+        except json.JSONDecodeError:
+            continue
+        if "status" not in data:
+            continue
+        status = data["status"]
         reasoning = data.get("reasoning", "")
 
         # Validate status
@@ -103,9 +105,9 @@ def _parse_classification_response(
             status = "not_needed"
 
         return status, reasoning
-    except json.JSONDecodeError as e:
-        logger.warning(f"Failed to parse JSON: {e}")
-        return "not_needed", "Could not parse response"
+
+    logger.warning("Could not find an authentication verdict in the response")
+    return "not_needed", "Could not parse response"
 
 
 class AuthenticationClassifier:
