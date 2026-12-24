@@ -88,6 +88,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   excluded. `VerdictFingerprint` gains `input_error_units`, so voice-v2
   packages prepared before this change must be re-prepared.
 
+### Fixed
+- **Scoring change.** An episode that ends by itself in the step that reaches
+  `max_steps` or `max_errors` keeps its own termination reason. Before, it was
+  saved as `max_steps` or `too_many_errors` and got 0.0 without an evaluation.
+  A user or agent stop in that step is now evaluated like any other stop, so
+  scores can only stay the same or rise. Results saved before this change keep
+  the old reason and score, also when they are graded again.
+
 ## [2.0.0] - 2026-10-19
 
 > **⚠️ Scoring change — scores are not comparable with 1.x.** Communication checks,
