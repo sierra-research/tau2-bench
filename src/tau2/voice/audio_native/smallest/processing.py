@@ -8,6 +8,8 @@ first sound of a caller turn and cuts nothing (Hydra may keep the floor). Its
 ``response.barge_in``, sent when it commits a barge-in, truncates the queued
 agent audio, as the other adapters do on speech onset, and skips the rest of
 the reply that is still streaming. The reply's unspoken text is never revealed.
+The next reply can start in the same tick: it is played in full, and what does
+not fit into the tick waits in ``_next_reply_audio``.
 """
 
 import json
@@ -21,7 +23,7 @@ from tau2.data_model.message import ToolCall
 from tau2.voice.audio_native.audio_converter import StreamingTelephonyConverter
 from tau2.voice.audio_native.smallest import events as ev
 from tau2.voice.audio_native.smallest.responses import HydraResponses
-from tau2.voice.audio_native.tick_result import TickResult
+from tau2.voice.audio_native.tick_result import TickResult, buffer_excess_audio
 
 
 def parse_tool_arguments(arguments: Any) -> dict:
@@ -46,7 +48,9 @@ class HydraEventProcessing:
     # Provided by DiscreteTimeSmallestAdapter / DiscreteTimeAdapter.
     _responses: HydraResponses
     _output_converter: Optional[StreamingTelephonyConverter]
+    _next_reply_audio: list[tuple[bytes, str]]
     audio_format: AudioFormat
+    bytes_per_tick: int
 
     def _process_event(self, result: TickResult, event: ev.SmallestEvent) -> None:
         result.events.append(event)
@@ -89,9 +93,17 @@ class HydraEventProcessing:
                 output_sample_rate=event.sample_rate,
             )
         audio = converter.convert_output(event.audio)
+        if not audio:
+            return
+        self._responses.transcript(key).add_audio(len(audio))
+        if result.was_truncated:
+            # The tick template drops what does not fit into a cut tick.
+            room = self.bytes_per_tick - result.agent_audio_bytes
+            audio, rest = audio[:room], audio[room:]
+            if rest:
+                self._next_reply_audio.append((rest, key))
         if audio:
             result.agent_audio_chunks.append((audio, key))
-            self._responses.transcript(key).add_audio(len(audio))
 
     def _on_speech(self, result: TickResult, event: ev.SmallestSpeech) -> None:
         if event.type == ev.SPEECH_STOPPED:
@@ -108,6 +120,10 @@ class HydraEventProcessing:
         result.was_truncated = True
         result.skip_item_id = self._responses.cut()
         self._output_converter = None  # the next reply starts a fresh stream
+        # Cut now, so that audio which still arrives in this tick is not lost.
+        result.agent_audio_chunks.extend(self._next_reply_audio)
+        self._next_reply_audio.clear()
+        buffer_excess_audio(result, self.bytes_per_tick)
 
     def _on_tool_call(self, result: TickResult, event: ev.SmallestToolCall) -> None:
         if not (event.call_id and event.name):
