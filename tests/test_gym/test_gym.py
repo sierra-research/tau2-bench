@@ -304,6 +304,26 @@ class TestTauGymEnv:
         assert reward == 0.5
         assert '"reward": 0.5' in info
 
+    @timeout(30)
+    def test_done_keeps_the_transcript_in_the_final_observation(self):
+        """Ending the episode with done() still returns the whole transcript."""
+        env = AgentGymEnv(
+            domain="mock",
+            task_id="create_task_1_with_env_assertions",
+            solo_mode=True,
+            all_messages_as_observation=True,
+        )
+        env.reset()
+        env.step("create_task(user_id='user_1', title='Important Meeting')")
+        observation, reward, terminated, truncated, info = env.step("done()")
+
+        assert terminated
+        lines = observation.splitlines()
+        assert len(lines) == 3
+        assert lines[0].startswith("assistant: create_task(")
+        assert lines[1].startswith("tool: ")
+        assert lines[2] == f"assistant: {GymAgent.STOP_TOKEN}"
+
 
 if __name__ == "__main__":
     # Run a simple test with timeout

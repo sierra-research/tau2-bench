@@ -183,6 +183,24 @@ class TestGymAgent:
         assert agent.observation[1].content == "Goodbye"
         assert agent._agent_turn_finished.is_set()
 
+    def test_stop_without_final_message_keeps_history(self):
+        """stop() without a final message still exposes the message history."""
+        agent = make_agent()
+        state = make_state(
+            [
+                UserMessage(role="user", content="Hello"),
+                AssistantMessage(role="assistant", content=GymAgent.STOP_TOKEN),
+            ]
+        )
+
+        agent.stop(None, state)
+
+        assert [m.content for m in agent.observation] == [
+            "Hello",
+            GymAgent.STOP_TOKEN,
+        ]
+        assert agent._agent_turn_finished.is_set()
+
     def test_get_init_state(self):
         """Test the get_init_state() method."""
         agent = make_agent()
