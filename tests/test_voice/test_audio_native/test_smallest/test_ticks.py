@@ -6,6 +6,8 @@ transcript a tick hands to the caller are checked exactly. Agent audio is
 8 kHz PCM16 here, so 200 ms of it becomes exactly 1600 u-law bytes.
 """
 
+import pytest
+
 from tau2.data_model.message import ToolCall
 from tau2.voice.audio_native.smallest import DiscreteTimeSmallestAdapter
 from tau2.voice.audio_native.smallest.processing import parse_tool_arguments
@@ -154,6 +156,63 @@ def test_reply_cut_mid_stream_stays_cut_when_hydra_later_says_completed():
     tracker = adapter._utterance_transcripts["r1"]
     assert tracker.truncated and not tracker.completed
     assert tracker.audio_fully_played  # all received audio played, yet no tail
+
+
+def test_reply_that_starts_on_the_barge_in_tick_is_played_in_full():
+    # Hydra cuts r1 and sends all of r2 within one tick. The tick is full of
+    # r1's audio, so r2 plays from the next tick on; only r1's rest is lost.
+    r1 = [created("r1"), caption("r1", SENTENCE), audio("r1", 400)]
+    r2 = [created("r2"), caption("r2", "Sure."), audio("r2", 400)]
+    cut_tick = r1 + [barge_in(), done("r1", "cancelled")]
+    cut_tick += r2 + [audio_done("r2"), done("r2")]
+    adapter, _ = adapter_for([cut_tick, [], [], []])
+    ticks = run_ticks(adapter, 4)
+    assert ticks[0].was_truncated and ticks[0].truncated_audio_bytes == TICK_BYTES
+    assert [t.agent_audio_bytes for t in ticks] == [TICK_BYTES] * 3 + [0]
+    assert [t.item_ids for t in ticks] == [["r1"], ["r2"], ["r2"], []]
+    assert texts(ticks) == ["I c", "Sur", "e.", ""]
+
+
+def test_reply_after_a_barge_in_starts_in_the_rest_of_the_cut_tick():
+    # r1 has only 100 ms left when it is cut: r2 follows it at once, and its
+    # rest comes before the audio that arrives in the next tick.
+    batches = [
+        [created("r1"), audio("r1", 100), barge_in(), created("r2"), audio("r2", 200)],
+        [audio("r2", 200)],
+        [],
+    ]
+    adapter, _ = adapter_for(batches)
+    ticks = run_ticks(adapter, 3)
+    half = TICK_BYTES // 2
+    played = [[(len(data), key) for data, key in t.agent_audio_chunks] for t in ticks]
+    assert played == [
+        [(half, "r1"), (half, "r2")],
+        [(half, "r2"), (half, "r2")],
+        [(half, "r2")],
+    ]
+    assert sum(t.truncated_audio_bytes for t in ticks) == 0
+
+
+@pytest.mark.parametrize("same_tick", [True, False])
+def test_second_barge_in_cuts_the_reply_that_waits_for_the_next_tick(same_tick):
+    first = [created("r1"), audio("r1", 200), barge_in(), done("r1", "cancelled")]
+    first += [created("r2"), audio("r2", 400)]
+    batches = [first + [barge_in()], []] if same_tick else [first, [barge_in()]]
+    adapter, _ = adapter_for(batches + [[]])
+    ticks = run_ticks(adapter, 3)
+    played = 0 if same_tick else TICK_BYTES
+    assert [t.agent_audio_bytes for t in ticks] == [TICK_BYTES, played, 0]
+    assert sum(t.truncated_audio_bytes for t in ticks) == 2 * TICK_BYTES - played
+    assert adapter._utterance_transcripts["r2"].truncated
+
+
+def test_clear_buffers_drops_the_reply_that_waits_for_the_next_tick():
+    cut_tick = [created("r1"), audio("r1", 200), barge_in()]
+    cut_tick += [created("r2"), audio("r2", 200)]
+    adapter, _ = adapter_for([cut_tick, []])
+    run_ticks(adapter, 1)
+    adapter.clear_buffers()
+    assert run_ticks(adapter, 1)[0].agent_audio_bytes == 0
 
 
 def test_caller_speech_alone_cuts_nothing_while_hydra_keeps_the_floor():
