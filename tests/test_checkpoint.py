@@ -3,6 +3,8 @@
 import json
 import multiprocessing
 
+import pytest
+
 from tau2.data_model.simulation import (
     Info,
     Results,
@@ -60,6 +62,41 @@ def _make_sim(
         trial=trial,
         seed=seed,
     )
+
+
+def test_incomplete_trial_seed_list_does_not_create_checkpoint(tmp_path):
+    path = tmp_path / "results.json"
+    new = Results(info=_make_info(), tasks=[], simulations=[])
+    with pytest.raises(ValueError, match="one seed per requested trial"):
+        try_resume(path, new, [], num_trials=1, trial_seeds=[])
+    assert not path.exists()
+
+
+@pytest.mark.parametrize(
+    ("task_id", "seed", "error"),
+    [
+        ("t0", 42, "Multiple completed runs"),
+        ("t1", 43, "Conflicting checkpoint seeds"),
+    ],
+)
+def test_ambiguous_unseeded_checkpoint_is_left_intact(tmp_path, task_id, seed, error):
+    tasks = [_make_task(f"t{i}") for i in range(3)]
+    path = tmp_path / "results.json"
+    new = Results(info=_make_info(), tasks=tasks, simulations=[])
+    previous = new.model_copy(deep=True)
+    previous.simulations = [
+        _make_sim("t0"),
+        _make_sim(task_id, seed=seed).model_copy(update={"id": "other"}),
+        _make_sim("t2", termination_reason=TerminationReason.INFRASTRUCTURE_ERROR),
+    ]
+    previous.save(path, format="dir")
+    with pytest.raises(ValueError, match=error):
+        try_resume(path, new, tasks, num_trials=1, auto_resume=True, trial_seeds=[7])
+
+    # In particular, no infrastructure failure should have been deleted.
+    assert {s.id for s in Results.load(path).simulations} == {
+        s.id for s in previous.simulations
+    }
 
 
 class TestTryResumeInfraErrorRemoval:

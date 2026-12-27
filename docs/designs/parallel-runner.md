@@ -260,7 +260,11 @@ never persisted because it is recomputable from the checkpoint.
   checkpoint, verifies config/task compatibility, strips
   `infrastructure_error` sims, and returns `done_runs` keyed
   `(trial, task_id, seed)`. The producer emits WorkUnits only for cells not
-  in `done_runs`. `--auto-resume` keeps its meaning (skip the prompt).
+  in `done_runs`. With `seed=None`, all tasks in one trial share a random
+  draw. Resume reuses the recorded seed, including for new tasks and retries.
+  Only trials with no recorded seed need a fresh draw. A completed task
+  without a recorded seed is still identified by its trial and task ID.
+  `--auto-resume` keeps its meaning (skip the prompt).
 - **Grid runs resume per run, exactly as `run_multiple.py` does today**
   (`src/experiments/tau_voice/run_multiple.py`): each (domain × provider ×
   complexity) combo keeps its own results dir under the base dir, and
