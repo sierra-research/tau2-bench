@@ -6,6 +6,10 @@ instead of silently evaluating simulation.messages with the half-duplex
 evaluators (reported in PR #386).
 """
 
+from unittest.mock import patch
+
+import pytest
+
 from tau2.data_model.message import Tick, ToolCall, ToolMessage
 from tau2.data_model.run_config import AudioNativeConfig
 from tau2.data_model.simulation import (
@@ -16,8 +20,17 @@ from tau2.data_model.simulation import (
     TerminationReason,
     UserInfo,
 )
-from tau2.data_model.tasks import EvaluationCriteria, Task, UserScenario
-from tau2.environment.environment import EnvironmentInfo
+from tau2.data_model.tasks import (
+    Action,
+    EvaluationCriteria,
+    InitialState,
+    RewardType,
+    Task,
+    UserScenario,
+)
+from tau2.domains.retail import environment as retail
+from tau2.environment.environment import Environment, EnvironmentInfo
+from tau2.evaluator.evaluator_env import EnvironmentEvaluator
 from tau2.orchestrator.modes import CommunicationMode
 from tau2.run import get_tasks
 from tau2.scripts import evaluate_trajectories as evaluate_trajectories_module
@@ -274,8 +287,6 @@ class TestRegradingOptions:
         agent_discoverable_tools table via a per-task allowlist; re-grading
         must pass the same allowlist or required-read assertions silently
         stop discriminating."""
-        from tau2.data_model.tasks import Action
-
         task = _make_task("t0")
         task.evaluation_criteria = EvaluationCriteria(
             actions=[
@@ -397,8 +408,6 @@ def test_rescoring_preserves_semantic_settings_in_both_modes(monkeypatch):
 
 
 def test_fresh_tasks_cannot_replace_pinned_language_tasks():
-    import pytest
-
     info = _make_info()
     info.language = "es"
     original = Results(
@@ -410,8 +419,6 @@ def test_fresh_tasks_cannot_replace_pinned_language_tasks():
 
 def test_rescoring_ignores_voice_id_overrides_but_not_persona_changes(monkeypatch):
     """TAU2_VOICE_ID_* changes delivery only; re-grading must not depend on it."""
-    import pytest
-
     from tau2.data_model.run_config import AudioNativeConfig
     from tau2.data_model.simulation import VoiceRunConfig
     from tau2.runner.batch import _load_run_tasks
@@ -449,3 +456,175 @@ def test_rescoring_ignores_voice_id_overrides_but_not_persona_changes(monkeypatc
     changed.language_tasks[tasks[0].id].persona.gender_guidance = "changed"
     with pytest.raises(ValueError, match="persona differs"):
         rescore(changed)
+
+
+@pytest.fixture
+def cancellation_task(tmp_path, monkeypatch):
+    db = retail.RetailDB.load(retail.RETAIL_DB_PATH)
+    order = next(order for order in db.orders.values() if order.status == "pending")
+    db.orders = {order.order_id: order}
+    db.users = {order.user_id: db.users[order.user_id]}
+    db.products = {}
+    path = tmp_path / "db.json"
+    db.dump(path)
+    monkeypatch.setattr(retail, "RETAIL_DB_PATH", path)
+    cancellation = Action(
+        action_id="cancel",
+        name="cancel_pending_order",
+        arguments={"order_id": order.order_id, "reason": "no longer needed"},
+    )
+    task = _make_task("cancel")
+    task.evaluation_criteria = EvaluationCriteria(
+        actions=[cancellation], reward_basis=[RewardType.DB]
+    )
+    return task
+
+
+def test_rescore_reuses_only_the_target_within_one_batch(cancellation_task):
+    task = cancellation_task
+    cancellation = task.evaluation_criteria.actions[0]
+    info = _make_info()
+    info.environment_info = EnvironmentInfo(domain_name="retail", policy="test")
+    tick = Tick(
+        tick_id=0,
+        timestamp="2026-01-01T00:00:30",
+        agent_tool_calls=[
+            ToolCall(
+                id="call", name=cancellation.name, arguments=cancellation.arguments
+            )
+        ],
+        agent_tool_results=[ToolMessage(id="call", role="tool", content="old output")],
+    )
+    results = Results(
+        info=info,
+        tasks=[task],
+        simulations=[
+            _make_half_duplex_sim(task.id),
+            _make_full_duplex_sim(task.id, [tick]),
+        ],
+    )
+    with patch.object(
+        Environment, "get_db_hash", autospec=True, side_effect=Environment.get_db_hash
+    ) as hashes:
+        for batch in (1, 2):
+            rescored = compute_simulation_rewards(results)
+            assert [run.reward_info.reward for run in rescored.simulations] == [0, 1]
+            # Two independent predictions, one target. Another batch starts fresh.
+            assert hashes.call_count == 3 * batch
+
+
+def test_reference_depends_on_actions_database_and_replay_mode(cancellation_task):
+    task = cancellation_task
+    cancellation = task.evaluation_criteria.actions.pop()
+    cache = {}
+
+    def score(strict=True):
+        return EnvironmentEvaluator.calculate_reward(
+            retail.get_environment,
+            task,
+            [],
+            strict_replay=strict,
+            reference_cache=cache,
+        ).reward
+
+    assert score() == 1
+    task.evaluation_criteria.actions = [cancellation]
+    assert score() == 0
+    assert score(strict=False) == 0
+    assert len(cache) == 3
+
+    # Same path and file size, different state: both empty replays must still agree.
+    task.evaluation_criteria.actions = []
+    path = retail.RETAIL_DB_PATH
+    db = retail.RetailDB.load(path)
+    order = db.orders[cancellation.arguments["order_id"]]
+    order.address.city = "X" * len(order.address.city)
+    db.dump(path)
+    assert score() == 1
+
+
+def test_reference_is_discarded_if_database_changed_then_restored(cancellation_task):
+    task = cancellation_task
+    task.evaluation_criteria.actions = []
+    cache = {}
+    path = retail.RETAIL_DB_PATH
+    restored = path.with_suffix(".saved")
+    restored.write_bytes(path.read_bytes())
+    load = retail.RetailDB.load
+    changed = load(path)
+    next(iter(changed.orders.values())).address.city = "temporary"
+    loads = 0
+
+    def load_database(path):
+        nonlocal loads
+        loads += 1
+        if loads != 2:
+            return load(path)
+        # Only the first reference sees another city. Both probes see the
+        # original bytes, but restoring a separate file changes its identity.
+        changed.dump(path)
+        try:
+            return load(path)
+        finally:
+            restored.replace(path)
+
+    with patch.object(retail.RetailDB, "load", side_effect=load_database):
+        scores = [
+            EnvironmentEvaluator.calculate_reward(
+                retail.get_environment, task, [], reference_cache=cache
+            ).reward
+            for _ in range(3)
+        ]
+    assert scores == [0, 1, 1]
+
+
+def test_unencodable_reference_falls_back_to_replay(cancellation_task):
+    cache = {}
+    with patch("tau2.evaluator.evaluator_env.json") as encoder:
+        encoder.dumps.side_effect = RecursionError
+        result = EnvironmentEvaluator.calculate_reward(
+            retail.get_environment, cancellation_task, [], reference_cache=cache
+        )
+    assert result.reward == 0
+    assert cache == {}
+
+
+def test_failed_reference_is_retried(monkeypatch, cancellation_task):
+    task = cancellation_task
+    cache = {}
+    original = Environment.make_tool_call
+    calls = 0
+
+    def fail_once(env, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ValueError("transient failure")
+        return original(env, **kwargs)
+
+    monkeypatch.setattr(Environment, "make_tool_call", fail_once)
+    scores = [
+        EnvironmentEvaluator.calculate_reward(
+            retail.get_environment, task, [], reference_cache=cache
+        ).reward
+        for _ in range(3)
+    ]
+    # The missing cancellation leaves the first reference unchanged.
+    assert scores == [1, 0, 0]
+    assert calls == 2
+
+
+def test_nonstandard_environments_bypass_reference_reuse(cancellation_task):
+    task = cancellation_task
+    cache = {}
+    for constructor, kwargs, initial in [
+        (lambda **kw: retail.get_environment(**kw), {}, None),
+        (retail.get_environment, {"policy": "custom"}, None),
+        (retail.get_environment, {}, InitialState()),
+    ]:
+        task.initial_state = initial
+        result = EnvironmentEvaluator.calculate_reward(
+            constructor, task, [], env_kwargs=kwargs, reference_cache=cache
+        )
+        assert result.reward == 0
+        assert cache == {}

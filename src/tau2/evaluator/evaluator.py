@@ -13,6 +13,7 @@ from tau2.evaluator.evaluator_communicate import (
 from tau2.evaluator.evaluator_env import (
     EnvironmentEvaluator,
     FullDuplexEnvironmentEvaluator,
+    ReferenceCache,
 )
 from tau2.evaluator.evaluator_nl_assertions import (
     FullDuplexNLAssertionsEvaluator,
@@ -98,6 +99,7 @@ def evaluate_simulation(
     *,
     communicate_scoring: CommunicateScoring,
     customer_language: Optional[str] = None,
+    reference_cache: ReferenceCache | None = None,
 ) -> RewardInfo:
     """
     Evaluate the simulation based on the evaluation type.
@@ -116,6 +118,7 @@ def evaluate_simulation(
               Live evaluation keeps the default (True); trajectory re-grading
               passes False so recorded outputs that cosmetically predate
               current tool code do not abort the replay.
+        reference_cache: Optional target hashes for one batch of saved trials.
 
     Returns:
         RewardInfo with the evaluation results.
@@ -175,6 +178,7 @@ def evaluate_simulation(
     if evaluation_type == EvaluationType.ENV:
         reward_info = EnvEvaluator.calculate_reward(
             environment_constructor=registry.get_env_constructor(domain),
+            reference_cache=reference_cache,
             task=task,
             full_trajectory=trajectory,
             solo_mode=solo_mode,
@@ -202,6 +206,7 @@ def evaluate_simulation(
     elif evaluation_type in {EvaluationType.ALL, EvaluationType.ALL_WITH_NL_ASSERTIONS}:
         env_reward_info = EnvEvaluator.calculate_reward(
             environment_constructor=registry.get_env_constructor(domain),
+            reference_cache=reference_cache,
             task=task,
             full_trajectory=trajectory,
             solo_mode=solo_mode,
@@ -297,6 +302,7 @@ def evaluate_simulation(
     }:
         env_reward_info = EnvEvaluator.calculate_reward(
             environment_constructor=registry.get_env_constructor(domain),
+            reference_cache=reference_cache,
             task=task,
             full_trajectory=trajectory,
             solo_mode=solo_mode,

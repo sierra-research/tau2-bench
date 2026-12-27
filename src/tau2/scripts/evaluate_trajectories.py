@@ -1,6 +1,7 @@
 import argparse
 import os
 import sys
+from collections import Counter
 from copy import deepcopy
 from pathlib import Path
 from typing import Optional
@@ -15,6 +16,7 @@ from tau2.data_model.language import LanguageTaskInfo, cross_lingual
 from tau2.data_model.simulation import Results, SimulationRun
 from tau2.data_model.tasks import Task
 from tau2.evaluator.evaluator import EvaluationType, evaluate_simulation
+from tau2.evaluator.evaluator_env import ReferenceCache
 from tau2.metrics.agent_metrics import compute_metrics
 from tau2.multilingual.runtime import LoadedLanguage
 from tau2.orchestrator.modes import CommunicationMode
@@ -216,6 +218,8 @@ def compute_simulation_rewards(
     domain = results.info.environment_info.domain_name
     solo_mode = is_solo_mode(results)
     tasks = {task.id: task for task in results.tasks}
+    counts = Counter(run.task_id for run in results.simulations)
+    reference_cache: ReferenceCache = {}
     # Fresh tasks replace the pinned population; English contexts then score
     # against the ordinary canonical environment.
     loaded_language = None if fresh_tasks else _recorded_language(results)
@@ -243,6 +247,7 @@ def compute_simulation_rewards(
                     results, task, simulation, loaded_language=loaded_language
                 ),
                 strict_replay=False,
+                reference_cache=reference_cache if counts[task.id] > 1 else None,
                 communicate_scoring=scoring,
                 customer_language=_customer_language(results, task.id),
             )
