@@ -1533,11 +1533,22 @@ class Results(BaseModel):
 
     def to_df(self) -> pd.DataFrame:
         """Convert a Results object to a pandas DataFrame."""
+        tasks_by_id = {}
+        for task in self.tasks:
+            # Keep the first match, as in the original per-simulation lookup.
+            tasks_by_id.setdefault(task.id, task)
+
+        metrics_by_id = {}
         rows = []
         for sim in self.simulations:
             row = self._sim_to_row(sim, self.info)
-            task = next(t for t in self.tasks if t.id == sim.task_id)
-            row.update(self._task_metrics(task))
+            if sim.task_id not in metrics_by_id:
+                task = tasks_by_id.get(sim.task_id)
+                if task is None:
+                    # Preserve the previous next() lookup's failure for unknown tasks.
+                    raise StopIteration
+                metrics_by_id[sim.task_id] = self._task_metrics(task)
+            row.update(metrics_by_id[sim.task_id])
             rows.append(row)
         return pd.DataFrame(rows)
 
