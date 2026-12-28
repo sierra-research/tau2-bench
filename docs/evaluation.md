@@ -63,12 +63,20 @@ the agent's tool-call trajectory is never directly compared to it.
 ### Regrading repeated trials
 
 When `tau2 evaluate-trajs` grades several trials of one task in a results file,
-it can reuse the target DB hashes from a successful reference replay. This is
-limited to the built-in airline and retail environments with no initial state
-or custom environment arguments. A different task, database file content, or
-replay mode requires a fresh target. A reference action that raises is retried
-on the next trial. Each trial still replays its own calls and runs its own
-environment assertions. No environment or target is shared between files.
+it can reuse the target DB hashes from a successful reference replay. This
+requires the built-in airline or retail database file, no initial state and
+no extra environment arguments. Older recordings such as the published
+GPT-4.1 trials can meet these conditions.
+
+Current airline and retail runs record which scenario they used, even for
+English tasks. When a regrade restores the scenario's database and policy,
+it replays the reference for every trial. The database in memory can differ
+from the file on disk.
+
+A different task, database file content, or replay mode requires a fresh
+target. A reference action that raises is retried on the next trial. Each
+trial still replays its own calls and runs its own environment assertions.
+No environment or target is shared between files.
 
 Keep the database files and tool implementations stable for the duration of
 a regrade. The file checks catch changes between trials but do not support

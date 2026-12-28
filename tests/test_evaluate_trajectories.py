@@ -614,6 +614,26 @@ def test_failed_reference_is_retried(monkeypatch, cancellation_task):
     assert calls == 2
 
 
+def test_reference_uses_the_supplied_database(cancellation_task):
+    task = cancellation_task
+    task.evaluation_criteria.actions = []
+    db = retail.RetailDB.load(retail.RETAIL_DB_PATH)
+    (order,) = db.orders.values()
+    cache = {}
+
+    # The scenario can change in memory while the file on disk stays the same.
+    for city in ("Lima", "Oslo"):
+        order.address.city = city
+        result = EnvironmentEvaluator.calculate_reward(
+            retail.get_environment,
+            task,
+            [],
+            env_kwargs={"db": db, "policy": "test"},
+            reference_cache=cache,
+        )
+        assert result.db_check.db_match
+
+
 def test_nonstandard_environments_bypass_reference_reuse(cancellation_task):
     task = cancellation_task
     cache = {}
