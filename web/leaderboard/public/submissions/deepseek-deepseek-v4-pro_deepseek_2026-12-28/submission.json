@@ -1,0 +1,70 @@
+{
+  "model_name": "deepseek/deepseek-v4-pro",
+  "model_organization": "DeepSeek",
+  "submitting_organization": "YH Intelligence Technology Co., Ltd.",
+  "submission_date": "2026-12-28",
+  "submission_type": "custom",
+  "modality": "text",
+  "contact_info": {
+    "email": "hanyueshen@yh-intel.com",
+    "name": "Henry Hanyue Shen",
+    "github": "Henry-Hanyue-Shen"
+  },
+  "results": {
+    "retail": {
+      "pass_1": 89.91228070175438,
+      "pass_2": 84.21052631578947,
+      "pass_3": 80.26315789473685,
+      "pass_4": 77.19298245614034,
+      "cost": 0.025544125701754388
+    },
+    "airline": {
+      "pass_1": 88.0,
+      "pass_2": 85.0,
+      "pass_3": 82.5,
+      "pass_4": 80.0,
+      "cost": 0.03192483668
+    },
+    "telecom": {
+      "pass_1": 98.46491228070175,
+      "pass_2": 97.22222222222221,
+      "pass_3": 96.27192982456141,
+      "pass_4": 95.6140350877193,
+      "cost": 0.03174795549122807
+    },
+    "banking_knowledge": {
+      "pass_1": 36.855670103092784,
+      "pass_2": 27.491408934707902,
+      "pass_3": 23.711340206185564,
+      "pass_4": 21.649484536082475,
+      "cost": 0.27197569696907214,
+      "retrieval_config": "bm25"
+    }
+  },
+  "is_new": true,
+  "trajectories_available": true,
+  "trajectory_files": {
+    "airline": "airline_results.json",
+    "banking_knowledge": "banking_knowledge_results.json",
+    "retail": "retail_results.json",
+    "telecom": "telecom_results.json"
+  },
+  "methodology": {
+    "evaluation_date": "2026-12-28",
+    "tau2_bench_version": "1.0.1",
+    "user_simulator": "deepseek/deepseek-v4-pro",
+    "notes": "Custom baseline entry: DeepSeek V4 Pro (deepseek/deepseek-v4-pro) as both agent and user simulator, temperature 0.0, reasoning_effort low; official v1.0.1 default prompts, tools and evaluator structure unchanged; seed 300, max_steps 200, max_errors 10, 4 trials/task; all 1500 simulations completed with no infrastructure errors. Because only the authorized DeepSeek API key was available, the retail NL-assertion judge was deepseek/deepseek-flash (temperature 0.0, reasoning_effort low) instead of the default gpt-4.1-2025-04-14; airline's reward basis does not call the NL judge and telecom/banking_knowledge have no NL assertions. Banking_knowledge used --retrieval-config bm25. This is a baseline custom configuration, not the experience-to-program method. Results: airline pass@1 88.00% (pass@4 80.00%), retail 89.91% (77.19%), telecom 98.46% (95.61%), banking_knowledge 36.86% (21.65%); domain-macro pass@1 78.31%, pass@4 68.61%. Authors and signatories: Hanyue Shen <hanyueshen@yh-intel.com> (GitHub: Henry-Hanyue-Shen), Xinling Liao <xinlingliao@yh-intel.com> (GitHub: Lfff09), and Yi'ou Yu <yiouyu@yh-intel.com> (GitHub: corniayu-913), all affiliated with YH Intelligence Technology Co., Ltd.",
+    "verification": {
+      "modified_prompts": false,
+      "omitted_questions": false
+    }
+  },
+  "reasoning_effort": "low",
+  "references": [
+    {
+      "title": "tau2-bench v1.0.1 evaluation code",
+      "url": "https://github.com/sierra-research/tau2-bench",
+      "type": "github"
+    }
+  ]
+}
