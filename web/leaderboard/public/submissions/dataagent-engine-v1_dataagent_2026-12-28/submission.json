@@ -1,0 +1,51 @@
+{
+  "model_name": "DataAgent Engine v1 (gemini-4-neon)",
+  "model_organization": "DataAgent",
+  "submitting_organization": "DataAgent",
+  "submission_date": "2026-12-28",
+  "submission_type": "custom",
+  "contact_info": {
+    "email": "zhj.buffer@gmail.com",
+    "name": "DataAgent Team",
+    "github": "zhj-buffer"
+  },
+  "is_new": true,
+  "trajectories_available": true,
+  "trajectory_files": {
+    "retail": "results_retail.json",
+    "airline": "results_airline.json",
+    "telecom": "results_telecom.json"
+  },
+  "results": {
+    "retail": {
+      "pass_1": 93.86,
+      "cost": null
+    },
+    "airline": {
+      "pass_1": 86.0,
+      "cost": null
+    },
+    "telecom": {
+      "pass_1": 100.0,
+      "cost": null
+    }
+  },
+  "references": [
+    {
+      "title": "Full 278-Task Trajectory Archive (Retail + Airline + Telecom)",
+      "url": "https://github.com/zhj-buffer/tau2-bench/releases/tag/dataagent-tau2-2026-12-28",
+      "type": "trajectories"
+    }
+  ],
+  "methodology": {
+    "evaluation_date": "2026-12-28",
+    "tau2_bench_version": "sierra-research/tau2-bench (HEAD)",
+    "user_simulator": "gcp/google/gemini-4-neon",
+    "notes": "Evaluated using DataAgent Rust engine-server (unshackled turn step loop, 300s MCP tool timeout, 4x pre-first-token retry) connected to the official tau2-bench Retail (114/114), Airline (50/50), and Telecom base (114/114, dual-control with env.sync_tools()) environments via Streamable-HTTP MCP. Single unified model (gcp/google/gemini-4-neon) and identical user simulator configuration across all 278 tasks. Pass^1 results: Retail 93.86% (107/114), Airline 86.00% (43/50), Telecom 100.00% (114/114); 3-domain macro average 93.29%.",
+    "verification": {
+      "modified_prompts": false,
+      "omitted_questions": false,
+      "details": "Complete evaluation across all 114 Retail, 50 Airline, and 114 Telecom base tasks (278/278 total, zero omitted). All official DB-hash, communicate_info, ACTION, and ENV_ASSERTION checks applied."
+    }
+  }
+}
