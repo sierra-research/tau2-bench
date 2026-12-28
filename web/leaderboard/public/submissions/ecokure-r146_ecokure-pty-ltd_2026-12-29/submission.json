@@ -1,0 +1,45 @@
+{
+  "model_name": "EcoKure R146",
+  "model_organization": "EcoKure Pty Ltd",
+  "submitting_organization": "EcoKure Pty Ltd",
+  "submission_date": "2026-12-29",
+  "submission_type": "custom",
+  "modality": "text",
+  "contact_info": {
+    "name": "Kyal McAuliffe",
+    "email": "admin@ecokure.com",
+    "github": "kyal102"
+  },
+  "results": {
+    "airline": {
+      "pass_1": 50,
+      "pass_2": 50,
+      "pass_3": 50,
+      "pass_4": 50,
+      "cost": null
+    }
+  },
+  "is_new": true,
+  "trajectories_available": false,
+  "trajectory_files": {
+    "airline": "ecokure-r146_airline_custom_qwen2.5-vl-7b_4trials.json"
+  },
+  "references": [
+    {
+      "title": "EcoKure product website (proprietary implementation)",
+      "url": "https://ecokure.com/",
+      "type": "other"
+    }
+  ],
+  "methodology": {
+    "evaluation_date": "2026-12-29",
+    "tau2_bench_version": "v1.0.1",
+    "user_simulator": "Qwen2.5-VL-7B-Instruct Q4_K_M (local)",
+    "notes": "Custom text agent with local Qwen2.5-VL-7B-Instruct Q4_K_M for both agent and user simulator (temperature 0, max 1024 generated tokens, zero retries, 360-second timeout, 200-step cap). Custom agent scaffold, modified prompts and non-default local user simulator. Original Airline base tasks, tools and evaluator retained according to the run audit. Earlier development used public benchmark tasks; this is not an untouched holdout. All 50 Airline base tasks, four trials each, 100/200 successes; all 200 terminated user_stop. Retail, Telecom and Banking are not included; no overall score or comparability to different simulator/Hyper-tau-bench settings is claimed. Local replay and public task/trial/metric checks passed. The shared copy removes only raw provider response objects and private local connection fields; benchmark tasks, visible messages, tool calls and rewards are otherwise unchanged. Proprietary implementation is not published; product documentation is linked as a reference, not source code.",
+    "verification": {
+      "modified_prompts": true,
+      "omitted_questions": false,
+      "details": "Full Airline base domain only; other domains not submitted. Original task and score replay locally checked; maintainer review pending."
+    }
+  }
+}
