@@ -1,0 +1,42 @@
+{
+  "model_name": "dataagent",
+  "model_organization": "dataagent",
+  "submitting_organization": "dataagent",
+  "submission_date": "2026-12-28",
+  "submission_type": "custom",
+  "contact_info": {
+    "email": "zhj.buffer@gmail.com",
+    "name": "dataagent",
+    "github": "zhj-buffer"
+  },
+  "is_new": true,
+  "trajectories_available": true,
+  "trajectory_files": {
+    "banking_knowledge": "results_banking_knowledge.json"
+  },
+  "results": {
+    "banking_knowledge": {
+      "pass_1": 57.73,
+      "cost": null,
+      "retrieval_config": "dataagent-multihop-rrf"
+    }
+  },
+  "references": [
+    {
+      "title": "Full 97-Task banking_knowledge Trajectory Archive",
+      "url": "https://github.com/zhj-buffer/tau2-bench/releases/tag/dataagent-tau3-banking-2026-12-28",
+      "type": "trajectories"
+    }
+  ],
+  "methodology": {
+    "evaluation_date": "2026-12-28",
+    "tau2_bench_version": "sierra-research/tau2-bench (HEAD)",
+    "user_simulator": "openai/openai/gpt-6.2-sol",
+    "notes": "Evaluated using dataagent (Rust agentengine with 256 KiB MCP output ceiling, unlimited turn steps, and 300s MCP timeout) running gcp/google/gemini-4-argon with a custom multi-hop hybrid retriever (nvidia/nemotron-3-embed-1b 2048-d dense cosine + BM25 RRF + 1-hop discoverable-tool expansion over strictly the 698 official banking_knowledge documents) plus deterministic python_calc arithmetic verification. Complete 97/97 evaluation (zero omitted tasks): 56/97 passed (57.73% Pass^1).",
+    "verification": {
+      "modified_prompts": false,
+      "omitted_questions": false,
+      "details": "Complete evaluation across all 97 official banking_knowledge tasks (zero omitted). All official DB-hash, ACTION, and NL_ASSERTION checks applied."
+    }
+  }
+}
