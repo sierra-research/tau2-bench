@@ -109,10 +109,12 @@ class EnvironmentEvaluator(EvaluatorBase[Message]):
                     requestor=action.requestor,
                     **action.arguments,
                 )
+                gold_environment.sync_tools()
             except Exception as e:
                 logger.warning(
                     f"Error in golden actions {action.name}({action.arguments}): {e}"
                 )
+        gold_environment.sync_tools()
 
         # Comparing the environments
         agent_db_hash = gold_environment.get_db_hash()
@@ -266,10 +268,12 @@ class FullDuplexEnvironmentEvaluator(EvaluatorBase[Tick]):
                     requestor=action.requestor,
                     **action.arguments,
                 )
+                gold_environment.sync_tools()
             except Exception as e:
                 logger.warning(
                     f"Error in golden actions {action.name}({action.arguments}): {e}"
                 )
+        gold_environment.sync_tools()
 
         # Comparing the environments
         agent_db_hash = gold_environment.get_db_hash()
