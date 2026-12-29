@@ -89,12 +89,12 @@ def check_db(
     if live_state_recorded:
         predicted_agent_db_hash = live_db_hash
         predicted_user_db_hash = live_user_db_hash
-        replay_divergence = (
-            replay_error is not None
-            or replayed_agent_db_hash != live_db_hash
+        hashes_differ = (
+            replayed_agent_db_hash != live_db_hash
             or replayed_user_db_hash != live_user_db_hash
         )
-        if replay_divergence:
+        replay_divergence = replay_error is not None or hashes_differ
+        if hashes_differ:
             logger.warning(
                 "The replayed database differs from the live database; the DB "
                 "check grades the live database."
