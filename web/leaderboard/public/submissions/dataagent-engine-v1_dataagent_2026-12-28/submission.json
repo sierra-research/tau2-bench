@@ -2,7 +2,7 @@
   "model_name": "dataagent",
   "model_organization": "dataagent",
   "submitting_organization": "dataagent",
-  "submission_date": "2026-12-28",
+  "submission_date": "2026-12-29",
   "submission_type": "custom",
   "contact_info": {
     "email": "zhj.buffer@gmail.com",
@@ -18,11 +18,17 @@
   },
   "results": {
     "retail": {
-      "pass_1": 93.86,
+      "pass_1": 92.98,
+      "pass_2": 90.06,
+      "pass_3": 87.72,
+      "pass_4": 85.96,
       "cost": null
     },
     "airline": {
-      "pass_1": 86.0,
+      "pass_1": 84.5,
+      "pass_2": 81.67,
+      "pass_3": 79.5,
+      "pass_4": 78.0,
       "cost": null
     },
     "telecom": {
@@ -43,10 +49,10 @@
     }
   ],
   "methodology": {
-    "evaluation_date": "2026-12-28",
+    "evaluation_date": "2026-12-29",
     "tau2_bench_version": "sierra-research/tau2-bench (HEAD)",
     "user_simulator": "gcp/google/gemini-4-neon",
-    "notes": "Evaluated using DataAgent Rust engine-server (unshackled turn step loop, 300s MCP tool timeout, 4x pre-first-token retry) connected to the official tau2-bench Retail (114/114), Airline (50/50), and Telecom base (114/114, dual-control with env.sync_tools()) environments via Streamable-HTTP MCP. Single unified model (gcp/google/gemini-4-neon) and identical user simulator configuration across all 278 tasks. Pass^1 results: Retail 93.86% (107/114), Airline 86.00% (43/50), Telecom 100.00% (114/114); 3-domain macro average 93.29%.",
+    "notes": "Evaluated using dataagent (https://dataorigin.cc) Rust agentengine over official Sierra tau2-bench environments with unified single model gcp/google/gemini-4-neon and zero omitted tasks (278/278). Retail (114 tasks) and Airline (50 tasks) evaluated across 4 independent real trials (pass^1..pass^4 computed via exact comb(c,k)/comb(4,k)); Telecom (114 tasks) evaluated with dual-control env.sync_tools() achieving 114/114 (100.00%). 3-domain macro pass^1 = 92.49% (Retail 92.98%, Airline 84.50%, Telecom 100.00%).",
     "verification": {
       "modified_prompts": false,
       "omitted_questions": false,
