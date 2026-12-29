@@ -1,0 +1,69 @@
+{
+  "model_name": "Stronghold (Qwen3.5-397B)",
+  "model_organization": "Stronghold",
+  "submitting_organization": "Stronghold",
+  "submission_date": "2026-12-29",
+  "submission_type": "custom",
+  "modality": "text",
+  "contact_info": {
+    "email": "nandhak6197@gmail.com",
+    "name": "Nandha K",
+    "github": "nandhak6197-a11y"
+  },
+  "results": {
+    "retail": {
+      "pass_1": 86.8421052631579,
+      "pass_2": null,
+      "pass_3": null,
+      "pass_4": null,
+      "cost": null,
+      "retrieval_config": null
+    },
+    "airline": {
+      "pass_1": 84.0,
+      "pass_2": null,
+      "pass_3": null,
+      "pass_4": null,
+      "cost": null,
+      "retrieval_config": null
+    },
+    "telecom": {
+      "pass_1": 99.12280701754386,
+      "pass_2": null,
+      "pass_3": null,
+      "pass_4": null,
+      "cost": null,
+      "retrieval_config": null
+    },
+    "banking_knowledge": null
+  },
+  "is_new": true,
+  "trajectories_available": true,
+  "trajectory_files": {
+    "airline": "stronghold-qwen3.5-397b_airline_default_glm-5.3-flash_1trial.json",
+    "retail": "stronghold-qwen3.5-397b_retail_default_glm-5.3-flash_1trial.json",
+    "telecom": "stronghold-qwen3.5-397b_telecom_default_glm-5.3-flash_1trial.json"
+  },
+  "references": [
+    {
+      "title": "Stronghold CLI Native Binary Releases",
+      "url": "https://github.com/nandhak6197-a11y/stronghold-releases",
+      "type": "website"
+    }
+  ],
+  "methodology": {
+    "evaluation_date": "2026-12-29",
+    "tau2_bench_version": "v1.0.1",
+    "user_simulator": "adaption/glm-5.3-flash",
+    "notes": "Custom agentic framework submission (Stronghold v7.1.0) wrapping Qwen3.5-397B-A17B with a policy-grounding system prompt and an independent cross-model pre-flight Critic (GLM-5.2) that audits state-mutating and transfer tool calls against the domain policy prior to execution. Evaluated uniformly across all 3 domains (airline: 50/50, retail: 114/114, telecom: 114/114; 278/278 total, 0 infrastructure errors, 0 max_steps terminations) with num_trials=1, max_steps=200, temperature=0.0, user_simulator=glm-5.3-flash, and semantic/NL assertion judge=glm-5.2.",
+    "verification": {
+      "modified_prompts": true,
+      "omitted_questions": false,
+      "details": "Custom agent scaffold (Stronghold policy-grounding prompt + independent GLM-5.2 pre-flight policy critic on mutating tool calls) and non-default user simulator (glm-5.3-flash) / NL judge (glm-5.2). All 278 tasks across airline, retail, and telecom executed completely with 0 omissions and 0 infrastructure errors."
+    }
+  },
+  "voice_config": null,
+  "interaction_metrics": null,
+  "model_release": null,
+  "reasoning_effort": null
+}
