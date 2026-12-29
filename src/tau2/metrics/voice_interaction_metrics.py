@@ -28,9 +28,13 @@ This module is a faithful port of the analysis pipeline used for the τ-voice
 paper (``src/experiments/tau_voice/exp/voice_analysis.py`` on the
 ``victorb/tau-voice-paper`` branch, commit ``121fca0``), restricted to the
 computation core (no plotting / CSV / LaTeX output). Event definitions,
-detection windows, and aggregation semantics are kept identical so that
-numbers match the paper pipeline; see ``tests/test_voice_interaction_metrics.py``
-for the parity test. Full definitions live in ``docs/interaction-metrics.md``.
+detection windows, and aggregation semantics match the paper pipeline with
+one deliberate correction (version 1.1): a vocal tic spliced into a real
+caller turn (``speech_effects.speech_insert`` on speech ticks) no longer
+relabels the whole turn as a selectivity event; only standalone inserts
+(``source_effects``) are selectivity events. See
+``tests/test_voice/test_interaction_metrics/`` for the golden test. Full
+definitions live in ``docs/interaction-metrics.md``.
 """
 
 from dataclasses import asdict, dataclass, field
@@ -46,7 +50,7 @@ if TYPE_CHECKING:
 
     from tau2.data_model.simulation import Results
 
-INTERACTION_METRICS_VERSION = "1.0"
+INTERACTION_METRICS_VERSION = "1.1"
 
 
 @dataclass
@@ -306,9 +310,14 @@ def _get_active_effects_from_chunk(chunk) -> List[_ActiveEffect]:
                 )
             )
 
-        # Speech insert (vocal tic or non-directed phrase)
+        # Speech insert (vocal tic or non-directed phrase). An insert on a
+        # speech-bearing chunk is in-turn: it was spliced into a real caller
+        # utterance (see insert_speech_text(in_turn=True)), so the turn keeps
+        # its response/yield identity and must not also count as a selectivity
+        # event. Standalone inserts arrive via source_effects above, or on
+        # non-speech chunks here.
         speech_insert = getattr(speech_effects, "speech_insert", None)
-        if speech_insert is not None:
+        if speech_insert is not None and not getattr(chunk, "contains_speech", False):
             insert_type = getattr(speech_insert, "type", "vocal_tic")
             insert_text = getattr(speech_insert, "text", "")
             is_muffled = getattr(speech_insert, "is_muffled", False)
