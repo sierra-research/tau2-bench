@@ -33,8 +33,13 @@ def convert_file(src, dst, limit, base):
         index = base + i
         tid = format(index, "032x")
         root = format(index, "016x")
-        user = (
-            next((m.get("content") for m in msgs if m.get("role") == "user"), "") or ""
+        user = next(
+            (
+                m["content"]
+                for m in msgs
+                if m.get("role") == "user" and m.get("content")
+            ),
+            "",
         )
         final = ""
         for m in msgs:
@@ -107,9 +112,9 @@ def main():
         if "no-user" not in os.path.basename(f)
     ]
     total = 0
-    for k, src in enumerate(files):
+    for src in files:
         name = os.path.basename(src)[: -len(".json")] + ".otlp.jsonl"
-        total += convert_file(src, os.path.join(out_dir, name), limit, k * 100)
+        total += convert_file(src, os.path.join(out_dir, name), limit, total)
     sys.stdout.write(
         f"converted {total} simulations from {len(files)} results files to {out_dir}"
         + "\n"

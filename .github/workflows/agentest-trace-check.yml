@@ -33,7 +33,7 @@ jobs:
       - name: Convert saved simulations to OTLP/JSON
         continue-on-error: true
         run: python .github/agentest/convert_results.py data/tau2/results/final "$RUNNER_TEMP/agentest-traces" 5
-      - uses: srpadmanabhuni/agentest-action@v1
+      - uses: srpadmanabhuni/agentest-action@4284ff169b3568351ed828be918ef475350bb60d # v1.0.2
         continue-on-error: true
         with:
           otlp: ${{ runner.temp }}/agentest-traces/*.otlp.jsonl
