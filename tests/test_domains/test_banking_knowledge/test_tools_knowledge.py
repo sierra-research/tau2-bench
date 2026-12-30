@@ -2397,6 +2397,26 @@ class TestGetReferralLink:
         assert "Error" in resp.content
         assert "has not been given" in resp.content
 
+    @pytest.mark.parametrize(
+        "card_name", ["Gold Rewards card", "  gold   rewards CARD "]
+    )
+    def test_get_referral_link_stores_official_card_name(
+        self, base_knowledge_db: TransactionalDB, card_name: str
+    ):
+        """Case and spacing differences produce the same DB as the official name."""
+        expected_env = _create_test_environment(base_knowledge_db.model_copy(deep=True))
+        env = _create_test_environment(base_knowledge_db)
+        call_discoverable_user(
+            expected_env,
+            "get_referral_link",
+            {"user_id": "user_001", "card_name": "Gold Rewards Card"},
+        )
+        resp = call_discoverable_user(
+            env, "get_referral_link", {"user_id": "user_001", "card_name": card_name}
+        )
+        assert not resp.error
+        assert env.get_db_hash() == expected_env.get_db_hash()
+
 
 class TestGetCardLast4Digits:
     """Tests for get_card_last_4_digits (user discoverable)."""
@@ -2521,6 +2541,53 @@ class TestApplyForCreditCard:
         assert "EcoCard" in resp.content
         assert len(environment.user_tools.db.credit_card_applications.data) == 0
 
+    @pytest.mark.parametrize(
+        "card_type", ["Gold Rewards card", "gold rewards card", " Gold  Rewards Card "]
+    )
+    def test_apply_card_type_ignores_case_and_spacing(
+        self, base_knowledge_db: TransactionalDB, card_type: str
+    ):
+        """Case and spacing differences produce the same DB as the official name."""
+        expected_env = _create_test_environment(base_knowledge_db.model_copy(deep=True))
+        env = _create_test_environment(base_knowledge_db)
+        arguments = {
+            "customer_name": "Test User",
+            "annual_income": 75000.00,
+            "rho_bank_subscription": False,
+        }
+        call(
+            expected_env,
+            "apply_for_credit_card",
+            {"card_type": "Gold Rewards Card", **arguments},
+            requestor="user",
+        )
+        resp = call(
+            env,
+            "apply_for_credit_card",
+            {"card_type": card_type, **arguments},
+            requestor="user",
+        )
+        assert not resp.error
+        assert "application submitted" in resp.content.lower()
+        (record,) = env.user_tools.db.credit_card_applications.data.values()
+        assert record["card_type"] == "Gold Rewards Card"
+        assert env.get_db_hash() == expected_env.get_db_hash()
+
+    def test_apply_card_type_still_requires_known_card(self, environment: Environment):
+        resp = call(
+            environment,
+            "apply_for_credit_card",
+            {
+                "card_type": "Eco Card",
+                "customer_name": "Test User",
+                "annual_income": 75000.00,
+                "rho_bank_subscription": False,
+            },
+            requestor="user",
+        )
+        assert "Invalid card_type 'Eco Card'" in resp.content
+        assert len(environment.user_tools.db.credit_card_applications.data) == 0
+
 
 class TestSubmitReferral:
     """Tests for submit_referral (user tool)."""
@@ -2563,6 +2630,52 @@ class TestRequestHumanAgentTransfer:
 
 class TestSubmitTransaction:
     """Tests for submit_transaction and rewards calculation logic."""
+
+    @pytest.mark.parametrize(
+        "credit_card_type", ["Gold Rewards card", "  GOLD REWARDS  CARD"]
+    )
+    def test_card_type_ignores_case_and_spacing(
+        self, base_knowledge_db: TransactionalDB, credit_card_type: str
+    ):
+        """Case and spacing differences produce the same DB as the official name."""
+        expected_env = _create_test_environment(base_knowledge_db.model_copy(deep=True))
+        env = _create_test_environment(base_knowledge_db)
+        arguments = {
+            "user_id": "user_001",
+            "merchant_name": "Target",
+            "amount": 100.00,
+            "category": "Shopping",
+        }
+        call(
+            expected_env,
+            "submit_transaction",
+            {"credit_card_type": "Gold Rewards Card", **arguments},
+            requestor="user",
+        )
+        resp = call(
+            env,
+            "submit_transaction",
+            {"credit_card_type": credit_card_type, **arguments},
+            requestor="user",
+        )
+        assert not resp.error
+        assert "250 points" in resp.content
+        assert env.get_db_hash() == expected_env.get_db_hash()
+
+    def test_unknown_card_type_rejected(self, environment: Environment):
+        resp = call(
+            environment,
+            "submit_transaction",
+            {
+                "user_id": "user_001",
+                "credit_card_type": "Gold Card",
+                "merchant_name": "Target",
+                "amount": 100.00,
+                "category": "Shopping",
+            },
+            requestor="user",
+        )
+        assert "Unknown credit card type 'Gold Card'" in resp.content
 
     def test_gold_card_default_rate(self, environment: Environment):
         """Gold Rewards Card: 2.5% on all purchases."""

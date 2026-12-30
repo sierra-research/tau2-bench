@@ -3,7 +3,7 @@
 import inspect
 import json
 import re
-from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, get_args
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Literal, Optional, get_args
 
 from tau2.domains.banking_knowledge.data_model import TransactionalDB
 from tau2.domains.banking_knowledge.db_query import (
@@ -228,6 +228,22 @@ def _validate_pin(pin: str) -> Optional[str]:
     if len(set(pin)) == 1:
         return "PIN cannot be all the same digit (e.g., 1111). Please choose a more secure PIN."
 
+    return None
+
+
+def _match_card_name(name: Any, card_names: Iterable[str]) -> Optional[str]:
+    """Return the official spelling of a card name, or None if it is not known.
+
+    Matching ignores letter case and extra whitespace, so "gold  rewards card"
+    resolves to "Gold Rewards Card". Callers store the official spelling so the
+    resulting DB records do not depend on how the name was typed.
+    """
+    if not isinstance(name, str):
+        return None
+    key = " ".join(name.split()).casefold()
+    for official in card_names:
+        if " ".join(official.split()).casefold() == key:
+            return official
     return None
 
 
@@ -4256,6 +4272,10 @@ class KnowledgeUserTools(ToolKitBase):
         if error:
             return error
 
+        # Store the official spelling of known cards; other names pass through
+        card_name = (
+            _match_card_name(card_name, self.VALID_CREDIT_CARD_TYPES) or card_name
+        )
         args = {"user_id": user_id, "card_name": card_name}
         self._log_user_tool_call("get_referral_link", args)
 
@@ -4417,11 +4437,13 @@ class KnowledgeUserTools(ToolKitBase):
             rho_bank_subscription: Whether user has Rho-Bank+ subscription
         """
         # Validate card_type against known credit card types
-        if card_type not in self.VALID_CREDIT_CARD_TYPES:
+        official_card_type = _match_card_name(card_type, self.VALID_CREDIT_CARD_TYPES)
+        if official_card_type is None:
             return (
                 f"Error: Invalid card_type '{card_type}'. "
                 f"Must be one of: {self.VALID_CREDIT_CARD_TYPES}"
             )
+        card_type = official_card_type
 
         # Normalize to float so the deterministic application ID and stored record
         # do not depend on whether the caller sent 100000 or 100000.0
@@ -4706,9 +4728,13 @@ class KnowledgeUserTools(ToolKitBase):
             category: Transaction category (e.g., "Groceries", "Dining", "Travel", "Software", "Entertainment", "Utilities", "Shopping")
         """
         # Validate credit card type
-        if credit_card_type not in self.CREDIT_CARD_REWARDS:
+        official_card_type = _match_card_name(
+            credit_card_type, self.CREDIT_CARD_REWARDS
+        )
+        if official_card_type is None:
             available_cards = list(self.CREDIT_CARD_REWARDS.keys())
             return f"Error: Unknown credit card type '{credit_card_type}'. Available types: {available_cards}"
+        credit_card_type = official_card_type
 
         # Generate a deterministic transaction ID
         transaction_id = generate_transaction_id(
