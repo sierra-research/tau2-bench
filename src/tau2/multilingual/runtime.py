@@ -39,11 +39,11 @@ from tau2.data_model.language import (
 )
 from tau2.data_model.tasks import Task
 from tau2.multilingual.regional import PublishedRegionalBundle
+from tau2.multilingual.runtime_pins import pinned_runtime_rules_digest
 from tau2.multilingual.scenario_dispatch import (
     Scenario,
     bundle_model,
     canonical_scenario,
-    runtime_rules_digest,
     scenario_environment_kwargs,
 )
 from tau2.user.guidelines import GUIDELINE_TEMPLATE_VERSION
@@ -104,7 +104,7 @@ class LoadedLanguage(PackModel):
             if isinstance(self.scenario, PublishedRegionalBundle)
             else None,
             runtime_rules_version=REGIONAL_RUNTIME_VERSION if self.scenario else None,
-            runtime_rules_sha256=runtime_rules_digest(self.domain)
+            runtime_rules_sha256=pinned_runtime_rules_digest(self.domain)
             if self.scenario
             else None,
         )
@@ -457,9 +457,13 @@ def load_language(
 
         tasks = [_agent_directed_task_variant(task) for task in tasks]
         raw = None
+    scenario_domains = {domain}
+    if binding.source == TaskSource.REGISTRY and domain == "telecom-workflow":
+        # The workflow policy shares the registered telecom caller scenarios.
+        scenario_domains.add("telecom")
     for task in tasks:
         declared_domain = getattr(task.user_scenario.instructions, "domain", None)
-        if declared_domain is not None and declared_domain != domain:
+        if declared_domain is not None and declared_domain not in scenario_domains:
             raise ValueError("task scenario domain disagrees with language binding")
     ids = [task.id for task in tasks]
     if not ids or len(set(ids)) != len(ids):

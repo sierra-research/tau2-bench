@@ -8,7 +8,12 @@ import yaml
 from tau2.data_model.language import LanguagePack
 from tau2.data_model.run_config import AudioNativeConfig
 from tau2.data_model.simulation import TextRunConfig, VoiceRunConfig
-from tau2.multilingual.runtime import load_language, resolve_persona, resolve_task
+from tau2.multilingual.runtime import (
+    load_language,
+    load_run_language,
+    resolve_persona,
+    resolve_task,
+)
 from tau2.user.guidelines import language_directive, render_simulation_guidelines
 
 
@@ -292,6 +297,37 @@ def test_telecom_initialization_preserves_distinct_user_database():
     assert isinstance(env.user_tools.db, user_type)
     assert env.user_tools.db is not env.tools.db
     assert env.tools.db.customers[0].full_name == "Mamadou Diallo"
+
+
+def test_telecom_workflow_uses_telecom_scenarios_with_workflow_policy():
+    from tau2.runner.build import build_text_orchestrator
+
+    config = TextRunConfig(domain="telecom-workflow")
+    task = load_run_language(config).tasks[0]
+    assert task.user_scenario.instructions.domain == "telecom"
+    orchestrator = build_text_orchestrator(config, task)
+    assert (
+        "Technical Support Troubleshooting Workflow" in orchestrator.agent.domain_policy
+    )
+
+
+def test_telecom_workflow_rejects_unrelated_scenarios():
+    config = TextRunConfig(domain="telecom-workflow", task_set_name="airline")
+    with pytest.raises(ValueError, match="task scenario domain disagrees"):
+        load_run_language(config)
+
+
+def test_intake_binding_still_rejects_runtime_drift(monkeypatch):
+    from tau2.multilingual import runtime_pins
+    from tau2.runner.presets import binding_revision, load_cell_language, load_frame
+
+    cell = next(c for c in load_frame("entity").cells if c.language == "es")
+    loaded = load_cell_language("es", "intake", "voice")
+    assert binding_revision(loaded) == cell.binding_revision
+
+    monkeypatch.setattr(runtime_pins, "runtime_rules_digest", lambda domain: "0" * 64)
+    changed = load_cell_language("es", "intake", "voice")
+    assert binding_revision(changed) != cell.binding_revision
 
 
 def test_registered_path_rejects_task_override_before_construction(
