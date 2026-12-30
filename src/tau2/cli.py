@@ -296,6 +296,7 @@ def add_run_args(parser):
             "livekit",
             "launa",
             "resia_fullplex",
+            "minicpm_o5",
         ],
         default=DEFAULT_AUDIO_NATIVE_PROVIDER,
         help=f"Audio native API provider. Default is '{DEFAULT_AUDIO_NATIVE_PROVIDER}'.",
