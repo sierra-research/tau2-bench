@@ -726,19 +726,39 @@ def _generate_once(
     cost = get_response_cost(response)
     usage = get_response_usage(response)
 
-    response_choice = response.choices[0]
+    # LiteLLM 1.81's Responses bridge splits text messages and function calls
+    # into separate choices; merge them back only for bridged Responses calls
+    # so Chat Completions multi-choice replies (e.g. n=2) still use choice 0.
+    choices = (
+        response.choices
+        if api_model.startswith("openai/responses/") and len(response.choices) > 1
+        else response.choices[:1]
+    )
     try:
-        finish_reason = response_choice.finish_reason
-        if finish_reason == "length":
+        if any(choice.finish_reason == "length" for choice in choices):
             logger.warning("Output might be incomplete due to token limit!")
     except Exception as e:
         logger.error(e)
         raise e
-    assert response_choice.message.role == "assistant", (
-        "The response should be an assistant message"
-    )
-    content = response_choice.message.content
-    raw_tool_calls = response_choice.message.tool_calls or []
+    for choice in choices:
+        assert choice.message.role == "assistant", (
+            "The response should be an assistant message"
+        )
+    if len(choices) == 1:
+        content = choices[0].message.content
+        raw_tool_calls = choices[0].message.tool_calls or []
+    else:
+        contents = [
+            choice.message.content
+            for choice in choices
+            if choice.message.content is not None and choice.message.content != ""
+        ]
+        content = "\n".join(contents) if contents else choices[0].message.content
+        raw_tool_calls = [
+            tool_call
+            for choice in choices
+            for tool_call in (choice.message.tool_calls or [])
+        ]
     tool_calls = [
         ToolCall(
             id=tool_call.id,
