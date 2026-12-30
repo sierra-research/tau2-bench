@@ -289,6 +289,29 @@ DEFAULT_SMALLEST_HANDSHAKE_TIMEOUT_SECONDS = 20.0  # wait for session.configured
 DEFAULT_SMALLEST_TRANSCRIPT_REVEAL_CPS = 15.0  # overridable via env, see smallest/
 
 # =============================================================================
+# DIGISELF (Speech to Speech API; key and voice via DIGISELF_API_KEY / DIGISELF_VOICE)
+# =============================================================================
+# Recorded label. The API has one model; the reasoning effort selects its level.
+DEFAULT_DIGISELF_MODEL = "digiself-voice-1"
+DEFAULT_DIGISELF_REALTIME_URL = (
+    "wss://realtime-agent.digiself.tech/v1/realtime"  # overridable via env
+)
+DEFAULT_DIGISELF_INPUT_SAMPLE_RATE = 16000  # caller audio, PCM16 mono
+DEFAULT_DIGISELF_OUTPUT_SAMPLE_RATE = 24000  # agent audio, PCM16 mono
+DEFAULT_DIGISELF_HANDSHAKE_TIMEOUT_SECONDS = 30.0  # wait for session.updated
+# Agent text shown to the user simulator: at most this many characters per
+# second of the agent's audio played, as for smallest (0 = proportional only).
+DEFAULT_DIGISELF_TRANSCRIPT_REVEAL_CPS = 15.0
+# The server sends agent audio about this far ahead of playback, so this much
+# of what a cut discards is audio the server never counted as spoken.
+DEFAULT_DIGISELF_AUDIO_LEAD_MS = 100
+# Caller audio queued ahead of the 20 ms send clock, and how late a tick may
+# start and still keep to the wall-clock grid; later is a stall (see digiself/).
+DEFAULT_DIGISELF_SEND_CUSHION_MS = 60
+# A gap in the agent's audio shorter than this is jitter, not a pause.
+DEFAULT_DIGISELF_PLAYOUT_JITTER_MS = 40
+
+# =============================================================================
 # PROVIDER REGISTRY (derived from above)
 # =============================================================================
 DEFAULT_LAUNA_MODEL = "launa-v1"
@@ -308,6 +331,7 @@ DEFAULT_AUDIO_NATIVE_MODELS = {
     "resia_fullplex": DEFAULT_RESIA_FULLPLEX_MODEL,
     "apriel": DEFAULT_APRIEL_MODEL,
     "smallest": DEFAULT_SMALLEST_MODEL,
+    "digiself": DEFAULT_DIGISELF_MODEL,
     "livekit": "dummy",
 }
 
@@ -335,6 +359,7 @@ DEFAULT_AUDIO_NATIVE_REASONING_EFFORT: dict[str, str | None] = {
     "resia_fullplex": None,  # backend reasoning effort; not sent when None
     "apriel": None,
     "smallest": None,  # not supported by this provider
+    "digiself": "high",  # intelligence level; low/medium/minimal map to standard
     "livekit": None,
 }
 
@@ -352,6 +377,7 @@ AUDIO_NATIVE_PROVIDER_TYPES = {
     "resia_fullplex": "audio_native",
     "apriel": "audio_native",
     "smallest": "audio_native",
+    "digiself": "audio_native",
     "livekit": "cascaded",
 }
 

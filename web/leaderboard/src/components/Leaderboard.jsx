@@ -33,7 +33,7 @@ const NO_CACHE = { cache: 'no-cache' }
 
 // Display names for voice providers whose voice_config.provider is a tau2 adapter id
 // (it stays the id, since reproduce-submission passes it to --audio-native-provider).
-const VOICE_PROVIDER_NAMES = { atoms: 'smallest' }
+const VOICE_PROVIDER_NAMES = { atoms: 'smallest', digiself: 'DigiSelf' }
 const CORE_DOMAINS = [
   { key: 'overall', label: '📊 Overall' },
   { key: 'retail', label: '🛍️ Retail' },
@@ -1172,6 +1172,9 @@ const Leaderboard = () => {
                         )}
                         {displayOrg === 'smallest' && (
                           <img src={`${import.meta.env.BASE_URL}smallest-logo.svg`} alt="smallest" className="logo-img" />
+                        )}
+                        {displayOrg === 'DigiSelf' && (
+                          <img src={`${import.meta.env.BASE_URL}digiself-logo.svg`} alt="DigiSelf" className="logo-img" />
                         )}
                        </div>
                         <div className="org-text">

@@ -112,6 +112,20 @@ PROVIDERS = [
         ),
     ),
     pytest.param(
+        "digiself",
+        marks=pytest.mark.skipif(
+            not (
+                os.environ.get("DIGISELF_TEST_ENABLED")
+                and os.environ.get("DIGISELF_API_KEY")
+                and os.environ.get("DIGISELF_VOICE")
+            ),
+            reason=(
+                "DIGISELF_TEST_ENABLED, DIGISELF_API_KEY, and DIGISELF_VOICE "
+                "(the agent's voice ID) are required"
+            ),
+        ),
+    ),
+    pytest.param(
         "livekit",
         marks=pytest.mark.skipif(
             not os.environ.get("LIVEKIT_TEST_ENABLED"),
