@@ -11,12 +11,14 @@ from tau2.data_model.simulation import (
     SIMULATIONS_DIR,
     Info,
     Results,
+    RewardInfo,
     SimulationRun,
     TerminationReason,
     UserInfo,
 )
 from tau2.data_model.tasks import EvaluationCriteria, Task, UserScenario
 from tau2.environment.environment import EnvironmentInfo
+from tau2.metrics.agent_metrics import compute_metrics
 from tau2.runner.checkpoint import create_checkpoint_fns, try_resume
 from tau2.utils.io_utils import load_results_dict
 
@@ -150,6 +152,36 @@ class TestFormatDetection:
 
 
 class TestJsonFormat:
+    def test_termination_counts_after_reload(self, tmp_path):
+        simulations = []
+        for reason in TerminationReason:
+            sim = _make_sim(reason.value, termination_reason=reason)
+            sim.reward_info = RewardInfo(reward=0.0)
+            sim.agent_cost = 0.0
+            simulations.append(sim)
+
+        results = Results(
+            info=_make_info(),
+            tasks=[_make_task(reason.value) for reason in TerminationReason],
+            simulations=simulations,
+        )
+        path = tmp_path / "results.json"
+        results.save(path, format="json")
+        metrics = compute_metrics(Results.load(path))
+
+        assert metrics.termination_infrastructure_error == 1
+        assert metrics.total_simulations == len(TerminationReason) - 1
+        assert metrics.termination_error == 5
+        assert metrics.termination_timeout == 1
+        assert (
+            metrics.termination_user_stop
+            + metrics.termination_agent_stop
+            + metrics.termination_max_steps
+            + metrics.termination_timeout
+            + metrics.termination_error
+            == metrics.total_simulations
+        )
+
     def test_save_and_load(self, tmp_path, sample_results):
         p = tmp_path / "results.json"
         sample_results.save(p, format="json")

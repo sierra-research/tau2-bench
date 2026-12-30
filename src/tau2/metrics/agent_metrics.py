@@ -48,6 +48,7 @@ class AgentMetrics(BaseModel):
     termination_user_stop: int = 0
     termination_agent_stop: int = 0
     termination_max_steps: int = 0
+    termination_timeout: int = 0
     termination_error: int = 0
     termination_infrastructure_error: int = 0
 
@@ -269,6 +270,7 @@ def compute_metrics(results: Results) -> AgentMetrics:
     termination_user_stop = 0
     termination_agent_stop = 0
     termination_max_steps = 0
+    termination_timeout = 0
     termination_error = 0
 
     # Responsiveness (from full-duplex/streaming mode)
@@ -327,10 +329,14 @@ def compute_metrics(results: Results) -> AgentMetrics:
             termination_agent_stop += 1
         elif sim.termination_reason == TerminationReason.MAX_STEPS:
             termination_max_steps += 1
+        elif sim.termination_reason == TerminationReason.TIMEOUT:
+            termination_timeout += 1
         elif sim.termination_reason in (
             TerminationReason.TOO_MANY_ERRORS,
             TerminationReason.AGENT_ERROR,
             TerminationReason.USER_ERROR,
+            TerminationReason.CONTEXT_WINDOW_EXCEEDED,
+            TerminationReason.UNEXPECTED_ERROR,
         ):
             termination_error += 1
 
@@ -464,6 +470,7 @@ def compute_metrics(results: Results) -> AgentMetrics:
         termination_user_stop=termination_user_stop,
         termination_agent_stop=termination_agent_stop,
         termination_max_steps=termination_max_steps,
+        termination_timeout=termination_timeout,
         termination_error=termination_error,
         termination_infrastructure_error=infra_error_count,
         sims_with_unresponsive_period=sims_with_unresponsive_period,
