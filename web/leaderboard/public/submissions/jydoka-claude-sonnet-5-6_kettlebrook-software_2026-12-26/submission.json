@@ -1,0 +1,46 @@
+{
+  "model_name": "Jydoka (Claude Sonnet 5.6)",
+  "model_organization": "Kettlebrook Software",
+  "submitting_organization": "Kettlebrook Software",
+  "submission_date": "2026-12-26",
+  "submission_type": "custom",
+  "modality": "text",
+  "contact_info": {
+    "email": "hello@ranklyst.app",
+    "github": "meritview"
+  },
+  "results": {
+    "banking_knowledge": {
+      "pass_1": 86.85567010309279,
+      "pass_2": 82.13058419243985,
+      "pass_3": 78.8659793814433,
+      "pass_4": 76.28865979381443,
+      "cost": 0.24,
+      "retrieval_config": "alltools"
+    }
+  },
+  "is_new": true,
+  "trajectories_available": true,
+  "trajectory_files": {
+    "banking_knowledge": "claude-sonnet-5-6_banking_knowledge_alltools_gpt-5.2_4trials.json"
+  },
+  "reasoning_effort": "high",
+  "methodology": {
+    "evaluation_date": "2026-12-25",
+    "tau2_bench_version": "1.0.1",
+    "user_simulator": "gpt-5.2",
+    "notes": "Jydoka runs one model, Claude Sonnet 5.6 (effort high), unmodified and not fine-tuned. We add written working notes to the agent's prompt, an index of the knowledge base, short notes that appear alongside some knowledge-base pages and tool results, and a small amount of fixed code that completes certain exact form fields. The added text and code are the same for every task and contain no task identifiers. The customer simulator, tools, knowledge base, policy and grading are standard tau2 v1.0.1. HOW IT WAS BUILT: we looked for places where the bank's written policy is unclear, incomplete or conflicting, had a person settle each one, and wrote the answer down. DEVELOPED ON THESE TASKS: banking_knowledge has no separate training split. We developed on these same 97 tasks, used their grading results to find mistakes, and read published runs of other agents. We have not measured this version on unseen tasks, so read the score as performance on known tasks. HOW IT WAS RUN: 97 tasks x 4 trials, seed 300, alltools retrieval, agent frozen beforehand, every trial reported. 96 tasks were run together with the agent calling the model through Anthropic's Claude Code program. The remaining task (task_005) was run separately, four times, through our hosted version of the same agent, because the model declines that conversation; it scored 0 of 4. The two result files were joined into one; nothing else was changed. In the first trial (trial 0) of task_080 the model declined mid-conversation, and tau2's built-in retry reran it and it passed. The figures here are as tau2 computes them. If that conversation is counted as a failure, pass^1 is 86.6 and pass^4 is 75.3. COST is an estimate of agent spend per conversation from token counts at Anthropic's published API prices, excluding the customer simulator. The trajectories show 0 agent cost for the 96 tasks because that program does not report a per-message price.",
+    "verification": {
+      "modified_prompts": true,
+      "omitted_questions": false,
+      "details": "The agent's prompt is extended with our working notes and a knowledge-base index, and some notes are shown to the agent next to tool results; this added text is not in the recorded trajectories. Every customer message and every tool call and result is recorded. The user simulator (gpt-5.2, reasoning effort low) and its prompt are standard. task_005 was run separately from the other 96 tasks, as described in the notes."
+    }
+  },
+  "references": [
+    {
+      "title": "Jydoka: description and client",
+      "url": "https://github.com/meritview/jydoka",
+      "type": "github"
+    }
+  ]
+}
