@@ -79,10 +79,13 @@ function packageEntries() {
     metadata: readJson(dir, 'benchmark-metadata.json'),
     submission: readJson(dir, 'benchmark-submission.json'),
   })
-  const listed = key => (manifest[key] || []).filter(dir => existsSync(join(submissionsDir, dir, 'benchmark-submission.json')))
-  const cores = listed('voice_v2_submissions').map(load)
+  const published = key => (manifest[key] || [])
+    .filter(dir => existsSync(join(submissionsDir, dir, 'benchmark-submission.json')))
+    .map(load)
+    .filter(pkg => pkg.metadata.trajectories)
+  const cores = published('voice_v2_submissions')
     .filter(pkg => pkg.submission.frame.benchmark_version === 'voice-v2')
-  const domainPackages = listed('voice_v2_domain_submissions').map(load)
+  const domainPackages = published('voice_v2_domain_submissions')
     .filter(pkg => pkg.submission.frame.benchmark_version in DOMAIN_BENCHMARKS)
   const { rows, errors } = groupPackages(cores, domainPackages)
   for (const error of errors) console.warn(`visualizer index: ${error}`)
