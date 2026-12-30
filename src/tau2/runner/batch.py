@@ -19,6 +19,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -33,6 +34,7 @@ from tau2.data_model.simulation import (
     Results,
     RunConfig,
     SimulationRun,
+    TerminationReason,
     TextRunConfig,
     UserInfo,
     VoiceRunConfig,
@@ -764,11 +766,28 @@ def run_unit(
                     monitor.task_restarted(task_key)
                 feedback = format_hallucination_feedback(h_check)
                 retry_seed = seed + hallucination_retry_count * 1000
-                result = _execute(
-                    run_seed=retry_seed,
-                    hallucination_feedback=feedback,
+                # Rerun under the same retry policy as the first simulation, so a
+                # provider error here cannot escape and end the whole batch.
+                result = run_with_retry(
+                    partial(
+                        _execute,
+                        run_seed=retry_seed,
+                        hallucination_feedback=feedback,
+                    ),
+                    task=task,
+                    trial=trial,
+                    seed=seed,
+                    max_retries=config.max_retries,
+                    retry_delay=config.retry_delay,
+                    console_display=ctx.console_display,
+                    on_retry=(lambda: monitor.task_restarted(task_key))
+                    if monitor
+                    else None,
+                    shutdown_event=ctx.shutdown_event,
                 )
-                result.trial = trial
+                if result.termination_reason == TerminationReason.INFRASTRUCTURE_ERROR:
+                    # Nothing to review: no call took place.
+                    break
 
             result.hallucination_retries_used = hallucination_retry_count
 

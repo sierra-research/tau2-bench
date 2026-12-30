@@ -7,6 +7,7 @@ import pytest
 from tau2.data_model.message import AssistantMessage, Tick, UserMessage
 from tau2.data_model.simulation import (
     HallucinationCheck,
+    HallucinationCheckError,
     Info,
     RewardInfo,
     SimulationRun,
@@ -271,6 +272,69 @@ def test_delivered_failed_review_leaves_no_checkpoint(monkeypatch, tmp_path, bas
     # A later run of the same unit simulates again rather than replaying.
     assert batch.run_unit(ctx, base_task, 0, 42).id == "call-2"
     assert [r.id for r in saved] == ["call-1", "call-2"]
+
+
+def _hallucinated_then_flaky(monkeypatch, task_id: str, rerun_failures: int):
+    """First call hallucinates; its rerun raises ``rerun_failures`` times."""
+    runs = []
+
+    def fake_simulate(*_args, seed, hallucination_feedback, **_kwargs):
+        runs.append((seed, hallucination_feedback))
+        if hallucination_feedback is None:
+            return _simulation(task_id, "hallucinated")
+        if len(runs) - 1 <= rerun_failures:
+            raise ConnectionError("provider unavailable")
+        return _simulation(task_id, "clean")
+
+    def fake_review(simulation, *_args, **_kwargs):
+        found = simulation.id == "hallucinated"
+        return HallucinationCheck(
+            reasoning="checked",
+            hallucination_found=found,
+            errors=[HallucinationCheckError(reasoning="made up")] if found else [],
+        )
+
+    monkeypatch.setattr(batch, "run_single_task", fake_simulate)
+    monkeypatch.setattr(batch, "check_hallucination", fake_review)
+    return runs
+
+
+def test_hallucination_rerun_retries_transient_errors(monkeypatch, tmp_path, base_task):
+    ctx = _context(tmp_path, base_task.id)
+    ctx.config.max_retries = 1
+    ctx.config.retry_delay = 0.0
+    runs = _hallucinated_then_flaky(monkeypatch, base_task.id, rerun_failures=1)
+
+    result = batch.run_unit(ctx, base_task, 0, 42)
+
+    assert result.id == "clean"
+    assert result.hallucination_retries_used == 1
+    assert (result.trial, result.seed) == (0, 42)
+    # The retry repeats the rerun, keeping its seed and its feedback.
+    assert [seed for seed, _ in runs] == [42, 1042, 1042]
+    assert runs[1][1] is not None and runs[1][1] == runs[2][1]
+
+
+def test_failed_hallucination_rerun_is_recorded_as_infrastructure_error(
+    monkeypatch, tmp_path, base_task
+):
+    ctx = _context(tmp_path, base_task.id)
+    ctx.config.max_retries = 1
+    ctx.config.retry_delay = 0.0
+    saved = []
+    ctx.save_fn = saved.append
+    runs = _hallucinated_then_flaky(monkeypatch, base_task.id, rerun_failures=2)
+
+    result = batch.run_unit(ctx, base_task, 0, 42)
+
+    assert result.termination_reason == TerminationReason.INFRASTRUCTURE_ERROR
+    assert result.reward_info is None
+    assert result.info["error"] == "provider unavailable"
+    assert result.hallucination_retries_used == 1
+    # Resume matches on (trial, task_id, seed), so the original seed is kept.
+    assert (result.trial, result.seed) == (0, 42)
+    assert saved == [result]
+    assert len(runs) == 3
 
 
 def test_mismatched_checkpoint_is_discarded(tmp_path, base_task):
