@@ -244,13 +244,13 @@ export default function MultilingualVoice({ submissionTypeFilters, showStandard 
     .map(([key, label]) => key === 'task' && PASS3_DOMAINS.includes(domain) ? [key, `${label} (pass^3)`] : [key, label])
   const sortKey = shown.some(([key]) => key === sort) ? sort : 'task'
   const mapKey = shown.some(([key]) => key === mapMetric) ? mapMetric : 'task'
-  const ranked = [...rows].sort((a, b) => a[sortKey] == null ? b[sortKey] == null ? 0 : 1 : b[sortKey] == null ? -1 : b[sortKey] - a[sortKey])
   const byTask = list => list.filter(row => row.task != null).sort((a, b) => b.task - a.task)
-  const charted = byTask(rows)
+  const taskRanked = byTask(rows)
+  const ranked = extraDomain ? taskRanked : [...rows].sort((a, b) => a[sortKey] == null ? b[sortKey] == null ? 0 : 1 : b[sortKey] == null ? -1 : b[sortKey] - a[sortKey])
   // The 3D explorer always shows Overall; the domain toggle drives the
   // leaderboard and the language map only.
   const spaceRows = byTask(rowsFor('all'))
-  const panelRows = view === 'space' ? spaceRows : charted
+  const panelRows = view === 'space' ? spaceRows : taskRanked
   const panelLabel = view === 'space' || domain === 'all' ? '' : `${domainLabel} `
   const [picked, setPicked] = useState(null)
   const [focused, setFocused] = useState(false)
@@ -269,7 +269,7 @@ export default function MultilingualVoice({ submissionTypeFilters, showStandard 
       {view === 'space' && <div className="mv-panel-heading"><h2>Three dimensions of a good conversation.</h2><span className="mv-core-note">Core domains only · Airline, Retail, Telecom</span></div>}
       {loading ? <div className="mv-cube-empty"><span>Loading</span><h3>Loading submissions…</h3></div>
         : !panelRows.length ? <div className="mv-cube-empty"><span>Not yet evaluated</span><h3>No {panelLabel}results yet.</h3><p>Submitted packages appear here once they are added to the leaderboard.</p></div>
-        : view === 'languages' ? <LanguageMap rows={charted} metrics={shown} metric={mapKey} setMetric={setMapMetric} domain={domain} />
+        : view === 'languages' ? <LanguageMap rows={taskRanked} metrics={shown} metric={mapKey} setMetric={setMapMetric} domain={domain} />
         : <Space rows={spaceRows} onSelect={selectModel} selected={selected} focused={focused} onClearFocus={() => setFocused(false)} />}
       <div className="mv-panel-footer"><span><strong>{calls.toLocaleString()}</strong> scored calls</span><span><strong>{coreParts.length}</strong> {coreParts.length === 1 ? 'submission' : 'submissions'}</span><span><strong>3</strong> core domains</span></div>
     </div>
