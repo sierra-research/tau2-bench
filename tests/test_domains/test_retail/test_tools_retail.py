@@ -367,6 +367,81 @@ def test_modify_pending_order_items(
     assert response.content == "Error: Non-pending order cannot be modified"
 
 
+@pytest.mark.parametrize(
+    "second_old_id, reverse",
+    [("1008292230", False), ("1008292231", False), ("1008292231", True)],
+    ids=["duplicate-original", "overlapping-ids", "reversed-pairs"],
+)
+def test_modify_pending_order_binds_original_lines(
+    retail_db: RetailDB,
+    modify_pending_order_items_call: ToolCall,
+    second_old_id: str,
+    reverse: bool,
+):
+    call = modify_pending_order_items_call
+    order = retail_db.orders[call.arguments["order_id"]]
+    first = order.items[0]
+    variants = retail_db.products[first.product_id].variants
+    large = variants["1008292231"]
+    large.price = 34.99
+    extra_large = Variant(
+        item_id="1008292232",
+        price=39.99,
+        available=True,
+        options={"size": "XL", "color": "blue"},
+    )
+    variants[extra_large.item_id] = extra_large
+    second = variants[second_old_id]
+    order.items.append(
+        OrderItem(
+            name=first.name,
+            product_id=first.product_id,
+            item_id=second.item_id,
+            price=second.price,
+            options=second.options,
+        )
+    )
+    order.payment_history[0].amount = first.price + second.price
+    call.arguments["item_ids"] = [first.item_id, second.item_id]
+    call.arguments["new_item_ids"] = [large.item_id, extra_large.item_id]
+    if reverse:
+        call.arguments["item_ids"].reverse()
+        call.arguments["new_item_ids"].reverse()
+
+    env = get_environment(retail_db)
+    result = env.get_response(call)
+    assert not result.error
+    updated = env.tools.get_order_details(order.order_id)
+    assert [line.item_id for line in updated.items] == [
+        large.item_id,
+        extra_large.item_id,
+    ]
+    assert [line.price for line in updated.items] == [large.price, extra_large.price]
+    assert [line.options for line in updated.items] == [
+        large.options,
+        extra_large.options,
+    ]
+    assert updated.payment_history[-1].transaction_type == "payment"
+    assert updated.payment_history[-1].amount == pytest.approx(
+        large.price + extra_large.price - first.price - second.price
+    )
+
+
+def test_modify_pending_order_rejects_reusing_one_line(
+    environment: Environment, modify_pending_order_items_call: ToolCall
+):
+    call = modify_pending_order_items_call
+    order_id = call.arguments["order_id"]
+    original = environment.tools.get_order_details(order_id).model_copy(deep=True)
+    call.arguments["item_ids"] *= 2
+    call.arguments["new_item_ids"] *= 2
+
+    result = environment.get_response(call)
+
+    assert result.content == "Error: 1008292230 not found"
+    assert environment.tools.get_order_details(order_id) == original
+
+
 @pytest.fixture
 def modify_pending_order_payment_call() -> ToolCall:
     return ToolCall(
