@@ -11,6 +11,7 @@ from tau2.data_model.simulation import DBCheck, EnvAssertionCheck, RewardInfo
 from tau2.data_model.tasks import RewardType, Task
 from tau2.environment.environment import Environment
 from tau2.evaluator.evaluator_base import EvaluatorBase
+from tau2.evaluator.telecom_scope import TelecomWriteScope
 from tau2.utils.transcript.views import tool_messages
 
 
@@ -86,11 +87,13 @@ class EnvironmentEvaluator(EvaluatorBase[Message]):
             solo_mode=solo_mode, **deepcopy(env_kwargs)
         )
 
+        scope = TelecomWriteScope.for_task(predicted_environment, task, message_history)
         predicted_environment.set_state(
             initialization_data=initialization_data,
             initialization_actions=initialization_actions,
             message_history=list(full_trajectory),
             strict=strict_replay,
+            **({"observe_step": scope.observe} if scope else {}),
         )
 
         # Setting up gold environment
@@ -114,6 +117,9 @@ class EnvironmentEvaluator(EvaluatorBase[Message]):
                     f"Error in golden actions {action.name}({action.arguments}): {e}"
                 )
 
+        if scope:
+            scope.check_secondary(gold_environment)
+
         # Comparing the environments
         agent_db_hash = gold_environment.get_db_hash()
         user_db_hash = gold_environment.get_user_db_hash()
@@ -133,7 +139,7 @@ class EnvironmentEvaluator(EvaluatorBase[Message]):
         # Run env assertions
         env_assertions = task.evaluation_criteria.env_assertions or []
         env_assertion_checks = []
-        env_assertion_reward = 1.0
+        env_assertion_reward = 0.0 if scope and scope.violations else 1.0
         for env_assertion in env_assertions:
             success = predicted_environment.run_env_assertion(
                 env_assertion,
@@ -162,6 +168,7 @@ class EnvironmentEvaluator(EvaluatorBase[Message]):
             env_assertions=env_assertion_checks,
             reward_basis=task.evaluation_criteria.reward_basis,
             reward_breakdown=reward_breakdown,
+            info=scope.info if scope else None,
         )
 
 
@@ -243,11 +250,13 @@ class FullDuplexEnvironmentEvaluator(EvaluatorBase[Tick]):
         predicted_environment = environment_constructor(
             solo_mode=solo_mode, **deepcopy(env_kwargs)
         )
+        scope = TelecomWriteScope.for_task(predicted_environment, task, [])
         predicted_environment.set_state(
             initialization_data=initialization_data,
             initialization_actions=initialization_actions,
             message_history=predicted_message_history,
             strict=strict_replay,
+            **({"observe_step": scope.observe} if scope else {}),
         )
 
         # Setting up gold environment
@@ -271,6 +280,9 @@ class FullDuplexEnvironmentEvaluator(EvaluatorBase[Tick]):
                     f"Error in golden actions {action.name}({action.arguments}): {e}"
                 )
 
+        if scope:
+            scope.check_secondary(gold_environment)
+
         # Comparing the environments
         agent_db_hash = gold_environment.get_db_hash()
         user_db_hash = gold_environment.get_user_db_hash()
@@ -290,7 +302,7 @@ class FullDuplexEnvironmentEvaluator(EvaluatorBase[Tick]):
         # Run env assertions
         env_assertions = task.evaluation_criteria.env_assertions or []
         env_assertion_checks = []
-        env_assertion_reward = 1.0
+        env_assertion_reward = 0.0 if scope and scope.violations else 1.0
         for env_assertion in env_assertions:
             success = predicted_environment.run_env_assertion(
                 env_assertion,
@@ -319,4 +331,5 @@ class FullDuplexEnvironmentEvaluator(EvaluatorBase[Tick]):
             env_assertions=env_assertion_checks,
             reward_basis=task.evaluation_criteria.reward_basis,
             reward_breakdown=reward_breakdown,
+            info=scope.info if scope else None,
         )
