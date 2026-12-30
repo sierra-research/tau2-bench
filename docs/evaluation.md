@@ -39,7 +39,7 @@ fields:
 
 | Field | What it is | When it gates the reward |
 |-------|-----------|--------------------------|
-| `actions` | A list of `Action`s recording **one** reference trajectory of tool calls that solves the task. Always replayed on a fresh "gold" environment to derive the target DB end state. Other trajectories may produce an equivalent end state and also pass. | Only when `RewardType.ACTION` is in `reward_basis` (then each entry must also appear among the agent's tool calls — i.e., this list is treated as the only acceptable trajectory). |
+| `actions` | A list of `Action`s recording **one** reference trajectory of tool calls that solves the task. Replayed on a fresh "gold" environment to derive the target DB end state. Other trajectories may produce an equivalent end state and also pass. | Only when `RewardType.ACTION` is in `reward_basis` (then each entry must also appear among the agent's tool calls — i.e., this list is treated as the only acceptable trajectory). |
 | `env_assertions` | A list of assertions to run against the predicted environment after the simulation. | Only when `RewardType.ENV_ASSERTION` is in `reward_basis`. |
 | `communicate_info` | Required information, checked by substring matching or the configured semantic judge. | Only when `RewardType.COMMUNICATE` is in `reward_basis`. |
 | `nl_assertions` | Natural-language assertions judged by an LLM. | Only when `RewardType.NL_ASSERTION` is in `reward_basis`. (Experimental / WIP.) |
@@ -59,6 +59,29 @@ The final reward is the product. So if `reward_basis = [DB, COMMUNICATE]`,
 the reward is `db_reward * communicate_reward`. `actions` is consumed
 silently by `EnvironmentEvaluator` to set up the target environment, but
 the agent's tool-call trajectory is never directly compared to it.
+
+### Regrading repeated trials
+
+When `tau2 evaluate-trajs` grades several trials of one task in a results file,
+it can reuse the target DB hashes from a successful reference replay. This
+requires the built-in airline or retail database file, no initial state and
+no extra environment arguments. Older recordings such as the published
+GPT-4.1 trials can meet these conditions.
+
+Current airline and retail runs record which scenario they used, even for
+English tasks. When a regrade restores the scenario's database and policy,
+it replays the reference for every trial. The database in memory can differ
+from the file on disk.
+
+A different task, database file content, or replay mode requires a fresh
+target. A reference action that raises is retried on the next trial. Each
+trial still replays its own calls and runs its own environment assertions.
+No environment or target is shared between files.
+
+Keep the database files and tool implementations stable for the duration of
+a regrade. The file checks catch changes between trials but do not support
+concurrent writes. Tool messages logged by a successful reference action
+appear only when that action actually runs.
 
 ## Communication checks
 

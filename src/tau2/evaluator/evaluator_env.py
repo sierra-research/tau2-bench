@@ -1,4 +1,7 @@
+import json
 from copy import deepcopy
+from hashlib import file_digest
+from os import fstat
 from typing import Callable
 
 from loguru import logger
@@ -12,6 +15,83 @@ from tau2.data_model.tasks import RewardType, Task
 from tau2.environment.environment import Environment
 from tau2.evaluator.evaluator_base import EvaluatorBase
 from tau2.utils.transcript.views import tool_messages
+
+_ReferenceKey = tuple[Callable, tuple[int, int, int, int], bytes, str, bool]
+_DBHashes = tuple[str | None, str | None]
+ReferenceCache = dict[_ReferenceKey, _DBHashes]
+
+
+def _reference_key(
+    constructor: Callable, task: Task, strict_replay: bool
+) -> _ReferenceKey | None:
+    """Only the built-in, deterministic file-backed environments can opt in."""
+    from tau2.domains.airline import environment as airline
+    from tau2.domains.retail import environment as retail
+
+    if constructor is airline.get_environment:
+        path = airline.AIRLINE_DB_PATH
+    elif constructor is retail.get_environment:
+        path = retail.RETAIL_DB_PATH
+    else:
+        return None
+    try:
+        actions = [
+            (action.requestor, action.name, action.arguments)
+            for action in task.evaluation_criteria.actions or []
+        ]
+        inputs = json.dumps((task.id, actions), allow_nan=False)
+        with open(path, "rb") as db:
+            # A file can be replaced and restored to the same bytes during replay.
+            stat = fstat(db.fileno())
+            version = stat.st_dev, stat.st_ino, stat.st_ctime_ns, stat.st_mtime_ns
+            digest = file_digest(db, "sha256").digest()
+        return constructor, version, digest, inputs, strict_replay
+    except (OSError, TypeError, ValueError, RecursionError):
+        # A failed fingerprint must not prevent ordinary replay.
+        return None
+
+
+def _reference_hashes(
+    constructor: Callable,
+    task: Task,
+    env_kwargs: dict,
+    strict_replay: bool,
+    cache: ReferenceCache | None,
+) -> _DBHashes:
+    """Replay the reference once per eligible task in this regrading batch."""
+    state = task.initial_state
+    key = None
+    if cache is not None and state is None and not env_kwargs:
+        key = _reference_key(constructor, task, strict_replay)
+        if key is not None and key in cache:
+            return cache[key]
+
+    gold = constructor(**deepcopy(env_kwargs))
+    gold.set_state(
+        initialization_data=state.initialization_data if state else None,
+        initialization_actions=state.initialization_actions if state else None,
+        message_history=(state.message_history or []) if state else [],
+        strict=strict_replay,
+    )
+    for action in task.evaluation_criteria.actions or []:
+        try:
+            gold.make_tool_call(
+                tool_name=action.name,
+                requestor=action.requestor,
+                **action.arguments,
+            )
+        except Exception as e:
+            key = None  # Keep the existing verdict and warning, but retry next time.
+            logger.warning(
+                f"Error in golden actions {action.name}({action.arguments}): {e}"
+            )
+
+    hashes = gold.get_db_hash(), gold.get_user_db_hash()
+    if cache is not None and key is not None:
+        # A database edited during replay must not seed a stale entry.
+        if key == _reference_key(constructor, task, strict_replay):
+            cache[key] = hashes
+    return hashes
 
 
 class EnvironmentEvaluator(EvaluatorBase[Message]):
@@ -30,6 +110,8 @@ class EnvironmentEvaluator(EvaluatorBase[Message]):
         solo_mode: bool = False,
         env_kwargs: dict = None,
         strict_replay: bool = True,
+        *,
+        reference_cache: ReferenceCache | None = None,
     ) -> RewardInfo:
         """
         Calculate the reward for the simulation.
@@ -41,6 +123,7 @@ class EnvironmentEvaluator(EvaluatorBase[Message]):
             strict_replay: forwarded to Environment.set_state(strict=...). Set
                 False when re-grading historical trajectories whose recorded
                 tool outputs may cosmetically differ from current tool code.
+            reference_cache: Successful reference hashes scoped to one offline batch.
         Returns:
             RewardInfo
         """
@@ -72,13 +155,6 @@ class EnvironmentEvaluator(EvaluatorBase[Message]):
         ):
             initialization_actions = task.initial_state.initialization_actions
 
-        message_history = []
-        if (
-            task.initial_state is not None
-            and task.initial_state.message_history is not None
-        ):
-            message_history = task.initial_state.message_history
-
         if env_kwargs is None:
             env_kwargs = {}
 
@@ -93,30 +169,9 @@ class EnvironmentEvaluator(EvaluatorBase[Message]):
             strict=strict_replay,
         )
 
-        # Setting up gold environment
-        gold_environment = environment_constructor(**deepcopy(env_kwargs))
-        gold_environment.set_state(
-            initialization_data=initialization_data,
-            initialization_actions=initialization_actions,
-            message_history=message_history,
-            strict=strict_replay,
+        agent_db_hash, user_db_hash = _reference_hashes(
+            environment_constructor, task, env_kwargs, strict_replay, reference_cache
         )
-        golden_actions = task.evaluation_criteria.actions or []
-        for action in golden_actions:
-            try:
-                gold_environment.make_tool_call(
-                    tool_name=action.name,
-                    requestor=action.requestor,
-                    **action.arguments,
-                )
-            except Exception as e:
-                logger.warning(
-                    f"Error in golden actions {action.name}({action.arguments}): {e}"
-                )
-
-        # Comparing the environments
-        agent_db_hash = gold_environment.get_db_hash()
-        user_db_hash = gold_environment.get_user_db_hash()
         predicted_agent_db_hash = predicted_environment.get_db_hash()
         predicted_user_db_hash = predicted_environment.get_user_db_hash()
         agent_db_match = agent_db_hash == predicted_agent_db_hash
@@ -184,6 +239,8 @@ class FullDuplexEnvironmentEvaluator(EvaluatorBase[Tick]):
         solo_mode: bool = False,
         env_kwargs: dict = None,
         strict_replay: bool = True,
+        *,
+        reference_cache: ReferenceCache | None = None,
     ) -> RewardInfo:
         """
         Calculate the reward for the simulation.
@@ -196,6 +253,7 @@ class FullDuplexEnvironmentEvaluator(EvaluatorBase[Tick]):
             strict_replay: forwarded to Environment.set_state(strict=...). Set
                 False when re-grading historical trajectories whose recorded
                 tool outputs may cosmetically differ from current tool code.
+            reference_cache: Successful reference hashes scoped to one offline batch.
         Returns:
             RewardInfo
         """
@@ -229,13 +287,6 @@ class FullDuplexEnvironmentEvaluator(EvaluatorBase[Tick]):
         ):
             initialization_actions = task.initial_state.initialization_actions
 
-        message_history = []
-        if (
-            task.initial_state is not None
-            and task.initial_state.message_history is not None
-        ):
-            message_history = task.initial_state.message_history
-
         # Convert ticks to message history for set_state
         # Note: Audio native does not support task history, so we only use the simulation trajectory
         predicted_message_history = cls.ticks_to_message_history(full_trajectory)
@@ -250,30 +301,9 @@ class FullDuplexEnvironmentEvaluator(EvaluatorBase[Tick]):
             strict=strict_replay,
         )
 
-        # Setting up gold environment
-        gold_environment = environment_constructor(**deepcopy(env_kwargs))
-        gold_environment.set_state(
-            initialization_data=initialization_data,
-            initialization_actions=initialization_actions,
-            message_history=message_history,
-            strict=strict_replay,
+        agent_db_hash, user_db_hash = _reference_hashes(
+            environment_constructor, task, env_kwargs, strict_replay, reference_cache
         )
-        golden_actions = task.evaluation_criteria.actions or []
-        for action in golden_actions:
-            try:
-                gold_environment.make_tool_call(
-                    tool_name=action.name,
-                    requestor=action.requestor,
-                    **action.arguments,
-                )
-            except Exception as e:
-                logger.warning(
-                    f"Error in golden actions {action.name}({action.arguments}): {e}"
-                )
-
-        # Comparing the environments
-        agent_db_hash = gold_environment.get_db_hash()
-        user_db_hash = gold_environment.get_user_db_hash()
         predicted_agent_db_hash = predicted_environment.get_db_hash()
         predicted_user_db_hash = predicted_environment.get_user_db_hash()
         agent_db_match = agent_db_hash == predicted_agent_db_hash
