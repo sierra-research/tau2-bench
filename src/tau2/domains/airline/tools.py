@@ -1,5 +1,6 @@
 """Toolkit for the airline reservation system."""
 
+import datetime
 from copy import deepcopy
 from typing import List, Optional
 
@@ -416,6 +417,8 @@ class AirlineTools(ToolKitBase):  # Tools
             ValueError: If the reservation is not found.
         """
         reservation = self._get_reservation(reservation_id)
+        if reservation.status == "cancelled":
+            raise ValueError("Cancelled reservation cannot be cancelled")
         logger.debug(reservation.model_dump_json(indent=4))
         # reverse the payment
         refunds = []
@@ -539,17 +542,19 @@ class AirlineTools(ToolKitBase):  # Tools
             date=date, origin=origin, destination=None
         ):
             result1.date = date
-            date2 = (
-                f"2024-05-{int(date[-2:]) + 1}"
-                if "+1" in result1.scheduled_arrival_time_est
-                else date
-            )
-            # TODO: flight1.scheduled_arrival_time_est could have a +1?
+            if result1.scheduled_arrival_time_est.endswith("+1"):
+                date2 = (
+                    datetime.date.fromisoformat(date) + datetime.timedelta(days=1)
+                ).isoformat()
+                leave_after = result1.scheduled_arrival_time_est.removesuffix("+1")
+            else:
+                date2 = date
+                leave_after = result1.scheduled_arrival_time_est
             for result2 in self._search_direct_flight(
                 date=date2,
                 origin=result1.destination,
                 destination=destination,
-                leave_after=result1.scheduled_arrival_time_est,
+                leave_after=leave_after,
             ):
                 result2.date = date2
                 results.append([result1, result2])
@@ -643,6 +648,8 @@ class AirlineTools(ToolKitBase):  # Tools
             ValueError: If the gift card balance is not enough.
         """
         reservation = self._get_reservation(reservation_id)
+        if reservation.status == "cancelled":
+            raise ValueError("Cancelled reservation cannot be updated")
         user = self._get_user(reservation.user_id)
 
         # Calculate price
@@ -692,6 +699,8 @@ class AirlineTools(ToolKitBase):  # Tools
         if all(isinstance(flight, dict) for flight in flights):
             flights = [FlightInfo(**flight) for flight in flights]
         reservation = self._get_reservation(reservation_id)
+        if reservation.status == "cancelled":
+            raise ValueError("Cancelled reservation cannot be updated")
         user = self._get_user(reservation.user_id)
 
         # update flights and calculate price
@@ -780,6 +789,8 @@ class AirlineTools(ToolKitBase):  # Tools
         if all(isinstance(passenger, dict) for passenger in passengers):
             passengers = [Passenger(**passenger) for passenger in passengers]
         reservation = self._get_reservation(reservation_id)
+        if reservation.status == "cancelled":
+            raise ValueError("Cancelled reservation cannot be updated")
         logger.info(len(passengers))
         logger.info(len(reservation.passengers))
         if len(passengers) != len(reservation.passengers):

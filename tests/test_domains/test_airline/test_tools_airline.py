@@ -4,7 +4,15 @@ import pytest
 from loguru import logger
 
 from tau2.data_model.message import ToolCall, ToolMessage
-from tau2.domains.airline.data_model import FlightDB, FlightInfo, Passenger, Payment
+from tau2.domains.airline.data_model import (
+    Flight,
+    FlightDateStatusAvailable,
+    FlightDB,
+    FlightInfo,
+    GiftCard,
+    Passenger,
+    Payment,
+)
 from tau2.domains.airline.environment import get_environment
 from tau2.environment.environment import Environment
 
@@ -491,3 +499,130 @@ def test_folded_identifier_ambiguity_and_exact_precedence():
     assert _resolve_key_folded(mapping, "JOSE") is None
     assert _resolve_key_folded({"HAT001": 1}, " hat001 ") == "HAT001"
     assert _resolve_key_folded({"HAT001": 1}, "HAT002") is None
+
+
+def test_cancel_reservation_twice_rejected(
+    environment: Environment, cancel_reservation_call: ToolCall
+):
+    first = environment.get_response(cancel_reservation_call)
+    assert not first.error
+    reservation = environment.tools.get_reservation_details("4WQ150")
+    assert reservation.status == "cancelled"
+    assert len(reservation.payment_history) == 2
+
+    second = environment.get_response(cancel_reservation_call)
+    assert second.error
+    assert "Cancelled reservation" in second.content
+    reservation_after = environment.tools.get_reservation_details("4WQ150")
+    assert len(reservation_after.payment_history) == 2
+
+
+def test_update_cancelled_reservation_rejected(
+    environment: Environment,
+    cancel_reservation_call: ToolCall,
+    update_reservation_baggages_call: ToolCall,
+    update_reservation_flights_call: ToolCall,
+    update_reservation_passengers_call: ToolCall,
+):
+    user = environment.tools.db.users["mia_li_3668"]
+    user.payment_methods["gift_card_9999999"] = GiftCard(
+        id="gift_card_9999999",
+        source="gift_card",
+        amount=200.0,
+    )
+
+    cancel_resp = environment.get_response(cancel_reservation_call)
+    assert not cancel_resp.error
+    before = environment.tools.get_reservation_details("4WQ150").model_copy(deep=True)
+
+    update_reservation_baggages_call.arguments["payment_id"] = "gift_card_9999999"
+    bag_resp = environment.get_response(update_reservation_baggages_call)
+    assert bag_resp.error
+    assert "Cancelled reservation" in bag_resp.content
+    assert user.payment_methods["gift_card_9999999"].amount == 200.0
+
+    flight_resp = environment.get_response(update_reservation_flights_call)
+    assert flight_resp.error
+    assert "Cancelled reservation" in flight_resp.content
+
+    pax_resp = environment.get_response(update_reservation_passengers_call)
+    assert pax_resp.error
+    assert "Cancelled reservation" in pax_resp.content
+
+    after = environment.tools.get_reservation_details("4WQ150")
+    assert after == before
+
+
+def test_search_onestop_flight_overnight_and_date_rollover(environment: Environment):
+    available = FlightDateStatusAvailable(
+        status="available",
+        available_seats={"basic_economy": 5, "economy": 5, "business": 5},
+        prices={"basic_economy": 100, "economy": 150, "business": 400},
+    )
+    db = environment.tools.db
+    db.flights["HAT901"] = Flight(
+        flight_number="HAT901",
+        origin="SFO",
+        destination="ORD",
+        scheduled_departure_time_est="20:00:00",
+        scheduled_arrival_time_est="01:00:00+1",
+        dates={
+            "2024-05-01": available.model_copy(deep=True),
+            "2024-05-16": available.model_copy(deep=True),
+            "2024-05-31": available.model_copy(deep=True),
+            "2024-12-31": available.model_copy(deep=True),
+        },
+    )
+    db.flights["HAT902"] = Flight(
+        flight_number="HAT902",
+        origin="ORD",
+        destination="BOS",
+        scheduled_departure_time_est="01:00:00",
+        scheduled_arrival_time_est="04:00:00",
+        dates={
+            "2024-05-02": available.model_copy(deep=True),
+            "2024-05-17": available.model_copy(deep=True),
+            "2024-06-01": available.model_copy(deep=True),
+            "2025-01-01": available.model_copy(deep=True),
+        },
+    )
+    db.flights["HAT903"] = Flight(
+        flight_number="HAT903",
+        origin="ORD",
+        destination="BOS",
+        scheduled_departure_time_est="00:30:00",
+        scheduled_arrival_time_est="03:30:00",
+        dates={
+            "2024-05-02": available.model_copy(deep=True),
+            "2024-05-17": available.model_copy(deep=True),
+            "2024-06-01": available.model_copy(deep=True),
+            "2025-01-01": available.model_copy(deep=True),
+        },
+    )
+
+    for leg1_date, expected_leg2_date in [
+        ("2024-05-01", "2024-05-02"),
+        ("2024-05-16", "2024-05-17"),
+        ("2024-05-31", "2024-06-01"),
+        ("2024-12-31", "2025-01-01"),
+    ]:
+        resp = environment.get_response(
+            ToolCall(
+                id=f"onestop-{leg1_date}",
+                name="search_onestop_flight",
+                arguments={
+                    "origin": "SFO",
+                    "destination": "BOS",
+                    "date": leg1_date,
+                },
+            )
+        )
+        assert not resp.error
+        pairs = json.loads(resp.content)
+        assert len(pairs) == 1
+        leg1, leg2 = pairs[0]
+        assert leg1["flight_number"] == "HAT901"
+        assert leg1["date"] == leg1_date
+        assert leg1["scheduled_arrival_time_est"] == "01:00:00+1"
+        assert leg2["flight_number"] == "HAT902"
+        assert leg2["date"] == expected_leg2_date
