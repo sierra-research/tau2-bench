@@ -959,6 +959,7 @@ def prepare_batch(
             num_trials=config.num_trials,
             auto_resume=config.auto_resume,
             results_format=results_format,
+            trial_seeds=seeds,
         )
 
     # Create checkpoint saver and replacer (shared state for dir format)
@@ -971,7 +972,9 @@ def prepare_batch(
     units: list[WorkUnit] = []
     for trial in range(config.num_trials):
         for i, task in enumerate(tasks):
-            if (trial, task.id, seeds[trial]) in done_runs:
+            if (trial, task.id, seeds[trial]) in done_runs or (
+                config.seed is None and (trial, task.id, None) in done_runs
+            ):
                 console_text = Text(
                     text=f"Skipping task {task.id}, trial {trial + 1} because it has already been run.",
                     style="bold yellow",

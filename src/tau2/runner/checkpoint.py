@@ -31,6 +31,31 @@ from tau2.utils.pydantic_utils import get_pydantic_hash
 from tau2.utils.utils import show_dict_diff
 
 
+def _restore_trial_seeds(results: Results, trial_seeds: list[int]) -> None:
+    """Recover one random draw per trial before retryable failures are removed."""
+    saved: dict[int, int] = {}
+    completed: set[tuple[int, str]] = set()
+    for sim in results.simulations:
+        trial = sim.trial
+        if trial is None or not 0 <= trial < results.info.num_trials:
+            raise ValueError(f"Invalid checkpoint trial {trial} for task {sim.task_id}")
+        if sim.termination_reason != TerminationReason.INFRASTRUCTURE_ERROR:
+            key = (trial, sim.task_id)
+            if key in completed:
+                raise ValueError(
+                    f"Multiple completed runs for task {sim.task_id}, trial {trial}"
+                )
+            completed.add(key)
+
+        if sim.seed is not None:
+            if trial in saved and saved[trial] != sim.seed:
+                raise ValueError(f"Conflicting checkpoint seeds for trial {trial}")
+            saved[trial] = sim.seed
+
+    for trial, seed in saved.items():
+        trial_seeds[trial] = seed
+
+
 def try_resume(
     save_path: Path,
     simulation_results: Results,
@@ -38,6 +63,8 @@ def try_resume(
     num_trials: int,
     auto_resume: bool = False,
     results_format: Literal["json", "dir"] = "json",
+    *,
+    trial_seeds: list[int] | None = None,
 ) -> tuple[Results, set, list]:
     """Try to resume from an existing checkpoint file.
 
@@ -49,6 +76,8 @@ def try_resume(
         auto_resume: If True, resume without prompting.
         results_format: Storage format for new runs ("json" or "dir").
             Ignored when resuming — the existing format is auto-detected.
+        trial_seeds: One seed per requested trial. For runs without a fixed
+            seed, replace fresh draws in place with any checkpointed seeds.
 
     Returns:
         Tuple of (results, done_runs, tasks):
@@ -60,6 +89,11 @@ def try_resume(
         FileExistsError: If user declines to resume.
         ValueError: If config changed and user declines, or tasks were modified/removed.
     """
+    if (
+        trial_seeds is not None
+        and len(trial_seeds) != simulation_results.info.num_trials
+    ):
+        raise ValueError("Expected one seed per requested trial")
     done_runs: set = set()
 
     # For dir format, existence means either the results.json or simulations/ exist
@@ -228,6 +262,9 @@ def try_resume(
         logger.info(
             f"Adding {len(added_task_ids)} new tasks to the run: {sorted(added_task_ids)}"
         )
+
+    if trial_seeds is not None and current_info.seed is None:
+        _restore_trial_seeds(prev_simulation_results, trial_seeds)
 
     # Determine completed runs (exclude infrastructure failures for retry)
     infra_error_sim_ids = [

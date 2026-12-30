@@ -7,10 +7,12 @@ checkpointed, and a resume runs nothing.
 
 import json
 import uuid
+from unittest.mock import Mock
 
 import pytest
 
 from tau2.data_model.simulation import (
+    Results,
     SimulationRun,
     TerminationReason,
     TextRunConfig,
@@ -103,6 +105,66 @@ def test_resume_runs_nothing_when_complete(tmp_path, monkeypatch):
 
     assert len(calls) == first_run_calls  # nothing re-ran
     assert len(results.simulations) == 4
+
+
+@pytest.mark.parametrize("results_format", ["json", "dir"])
+def test_unseeded_resume_reuses_trials_when_adding_work(
+    tmp_path, monkeypatch, results_format
+):
+    calls = []
+    _install_fake_run_single_task(monkeypatch, calls)
+    # Make each fresh draw different, including a valid seed of zero.
+    rng = Mock()
+    rng.randint.side_effect = [0, 10, 20, 30, 40]
+    monkeypatch.setattr(batch_mod, "random", rng)
+
+    config = _make_config(seed=None)
+    tasks = get_tasks("mock", task_ids=config.task_ids)
+    path = tmp_path / "results.json"
+    kwargs = dict(
+        save_path=path,
+        save_dir=tmp_path,
+        console_display=False,
+        results_format=results_format,
+    )
+    initial = config.model_copy(update={"num_trials": 1, "task_ids": [tasks[0].id]})
+    first = run_tasks(initial, tasks[:1], **kwargs).simulations[0]
+
+    # Add a task to the existing trial and a new trial for both tasks.
+    calls.clear()
+    run_tasks(config, tasks, **kwargs)
+    assert sorted(calls) == sorted(
+        [(tasks[1].id, 0), (tasks[0].id, 20), (tasks[1].id, 20)]
+    )
+    saved = Results.load(path).simulations
+    assert len(saved) == 4
+    assert first.id in {s.id for s in saved}
+    assert {(s.task_id, s.trial) for s in saved} == {
+        (task.id, trial) for task in tasks for trial in range(2)
+    }
+
+    calls.clear()
+    run_tasks(config, tasks, **kwargs)
+    assert not calls
+
+
+def test_unseeded_resume_recovers_seed_from_retryable_failure(tmp_path, monkeypatch):
+    _install_fake_run_single_task(monkeypatch, [])
+    config = _make_config(seed=None, num_trials=1)
+    tasks = get_tasks("mock", task_ids=config.task_ids)
+    path = tmp_path / "results.json"
+    results = run_tasks(config, tasks, save_path=path, console_display=False)
+    completed, retry = results.simulations
+    completed.seed = None  # Older record without a seed.
+    retry.termination_reason = TerminationReason.INFRASTRUCTURE_ERROR
+    retry.seed = 42
+    results.save(path)
+
+    prep = batch_mod.prepare_batch(config, tasks, save_path=path)
+    assert [(u.task_id, u.trial, u.seed) for u in prep.units] == [
+        (retry.task_id, 0, 42)
+    ]
+    assert [s.id for s in prep.simulation_results.simulations] == [completed.id]
 
 
 @pytest.mark.parametrize("concurrency", [1, 2])
