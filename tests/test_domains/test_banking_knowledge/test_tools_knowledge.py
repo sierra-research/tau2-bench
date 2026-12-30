@@ -1813,6 +1813,26 @@ class TestOrderDebitCard:
         assert "Debit Card Order Confirmed" in resp.content
         assert "$35" in resp.content  # Total fees
 
+    def test_order_card_balance_with_dollar_sign(self, environment: Environment):
+        # Credit tools store balances as "$100.00"; ordering must still parse them.
+        environment.tools.db.debit_cards.data["dbc_002"]["status"] = "CLOSED"
+        environment.tools.db.accounts.data["chk_001"]["current_holdings"] = "$100.00"
+        resp = call_discoverable_agent(
+            environment,
+            "order_debit_card_5739",
+            {
+                "account_id": "chk_001",
+                "user_id": "user_001",
+                "delivery_option": "STANDARD",
+                "delivery_fee": 0.00,
+                "card_design": "CLASSIC",
+                "design_fee": 0.00,
+                "shipping_address": "305 Magnolia Street, Houston, TX 77002",
+            },
+        )
+        assert not resp.error
+        assert "Debit Card Order Confirmed" in resp.content
+
     def test_order_card_invalid_delivery(self, environment: Environment):
         resp = call_discoverable_agent(
             environment,
