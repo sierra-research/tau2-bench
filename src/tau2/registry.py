@@ -289,13 +289,12 @@ try:
     registry.register_user(DummyUser, "dummy_user")
     try:
         from tau2.user.user_simulator_streaming import VoiceStreamingUserSimulator
-
+    except ImportError:
+        # The voice extra is optional. Keep registry imports quiet for CLI help.
+        pass
+    else:
         registry.register_user(
             VoiceStreamingUserSimulator, "voice_streaming_user_simulator"
-        )
-    except ImportError:
-        logger.debug(
-            "Voice dependencies not installed, skipping voice user registration"
         )
 
     # Agent factories
