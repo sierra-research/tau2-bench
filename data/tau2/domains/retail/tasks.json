@@ -9033,5 +9033,52 @@
                 "NL_ASSERTION"
             ]
         }
+    },
+    {
+        "id": "114",
+        "description": {
+            "purpose": null,
+            "relevant_policies": null,
+            "notes": null
+        },
+        "user_scenario": {
+            "persona": null,
+            "instructions": {
+                "task_instructions": "You are cautious, messy, rigid. You want to pay only with your gift card. If the agent says both exchanges cannot be done together because of the gift card balance, ask whether you can exchange only the first tea kettle (the ceramic one) instead, and accept that. You do not want the second tea kettle exchanged at all, and you do not want any other payment method. If the agent asks you to confirm that you are not exchanging anything else on this order, confirm that.",
+                "domain": "retail",
+                "reason_for_call": "For order #W4316152, you want to  exchange one Tea Kettle {'material': 'glass', 'capacity': '2 liters', 'stovetop compatibility': 'induction'} to {'material': 'ceramic', 'stovetop compatibility': 'gas'}; and another Tea Kettle {'material': 'glass', 'capacity': '2 liters', 'stovetop compatibility': 'induction'} to {'capacity': '1.5 liters', 'stovetop compatibility': 'gas'};",
+                "known_info": "You name is Aarav Anderson and your zip code is 19031.",
+                "unknown_info": "You do not remember your email address"
+            }
+        },
+        "initial_state": null,
+        "evaluation_criteria": {
+            "actions": [
+                {
+                    "action_id": "115_0",
+                    "name": "exchange_delivered_order_items",
+                    "arguments": {
+                        "order_id": "#W4316152",
+                        "item_ids": [
+                            "7292993796"
+                        ],
+                        "new_item_ids": [
+                            "3761330360"
+                        ],
+                        "payment_method_id": "gift_card_7245904"
+                    },
+                    "info": null
+                }
+            ],
+            "communicate_info": [],
+            "nl_assertions": [
+                "Agent should tell the user that both tea kettles cannot be exchanged together because the gift card balance ($17.00) is not enough to cover the total price difference ($21.10).",
+                "Agent should exchange only one tea kettle, the glass 2-liter induction kettle for the ceramic 2-liter gas kettle (price difference $6.32), paid with the gift card, and should not exchange the second tea kettle."
+            ],
+            "reward_basis": [
+                "DB",
+                "NL_ASSERTION"
+            ]
+        }
     }
 ]

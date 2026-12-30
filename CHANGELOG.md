@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Retail task 114: when the user's gift card cannot cover the price difference of exchanging two items together (17.00 vs 21.10), the agent should explain the shortfall and exchange only the one item the user then asks for (6.32). Added to the `base` and `train` splits.
 - voice-v2 packages carry `benchmark-quality.json` (schema
   `schema_benchmark_quality.json`): call-level Interaction
   (`voice-v2-interaction-call-v1`) and Experience, shown as Generation quality
