@@ -249,6 +249,13 @@ class TestPricing:
             lookup_rates("deepgram", "aura-2-thalia-en").per_million_characters == 30.0
         )
         assert lookup_rates("openai", "no-such-model") is None
+        assert lookup_rates("openai", "gpt-live-1.1") is None
+        r_live_11 = lookup_rates("openai_live", "gpt-live-1.1")
+        r_live_1 = lookup_rates("openai_live", "gpt-live-1")
+        r_live_snap = lookup_rates("openai_live", "gpt-live-1-diamond-alpha")
+        assert r_live_11 is not None and r_live_11.per_audio_input_minute == 0.05
+        assert r_live_1 is not None and r_live_1.per_audio_input_minute == 0.05
+        assert r_live_snap is not None and r_live_snap.per_audio_input_minute == 0.05
 
     def test_openai_realtime_cost_math(self):
         record = UsageRecord(
@@ -457,6 +464,33 @@ class TestSessionUsage:
         ]
         usage = build_session_usage(records)
         assert usage.cost == pytest.approx(1.5 * 0.05)
+
+    def test_openai_live_shape(self):
+        """OpenAI Live: non-billable frontend token records + cumulative session minutes."""
+        records = [
+            UsageRecord(
+                provider="openai_live",
+                model="gpt-live-1.1",
+                component="realtime",
+                input_tokens=800,
+                output_tokens=150,
+                billable=False,
+            ),
+            UsageRecord(
+                provider="openai_live",
+                model="gpt-live-1.1",
+                component="realtime",
+                semantics="cumulative",
+                scope_id="audio-session-1",
+                audio_input_seconds=120.0,
+            ),
+        ]
+        assert compute_tick_cost(records) == 0.0
+        usage = build_session_usage(records)
+        assert usage.cost == pytest.approx(2.0 * 0.05)
+        assert usage.cost_breakdown == {
+            "realtime:openai_live/gpt-live-1.1": pytest.approx(0.10)
+        }
 
     def test_unpriced_cumulative_meter_diverges_from_tick_cost(self):
         """Regression: unpriced session must not fall back to per-message $0.

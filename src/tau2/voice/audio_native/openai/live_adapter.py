@@ -10,12 +10,13 @@ from tau2.config import DEFAULT_OPENAI_OUTPUT_SAMPLE_RATE
 from tau2.data_model.audio import TELEPHONY_AUDIO_FORMAT, AudioFormat
 from tau2.data_model.live_config import LiveConfig
 from tau2.data_model.transcript import LiveTranscriptFragment, LiveTranscriptTick
+from tau2.data_model.usage import UsageRecord
 from tau2.voice.audio_native.async_loop import BackgroundAsyncLoop
 from tau2.voice.audio_native.audio_converter import StreamingTelephonyConverter
 from tau2.voice.audio_native.openai.discrete_time_adapter import (
     DiscreteTimeOpenAIAdapter,
 )
-from tau2.voice.audio_native.openai.events import AudioDeltaEvent
+from tau2.voice.audio_native.openai.events import AudioDeltaEvent, ResponseDoneEvent
 from tau2.voice.audio_native.openai.live_provider import (
     LiveInputTranscriptDelta,
     LiveTranscriptDelta,
@@ -58,6 +59,7 @@ class DiscreteTimeOpenAILiveAdapter(DiscreteTimeOpenAIAdapter):
         self._live_reasoning_effort = reasoning_effort
         self._trace_path = trace_path
         self._owns_provider = True
+        self._session_counter = 0
         self._transcript_deltas: deque[LiveTranscriptDelta] = deque()
         self._played_audio_bytes = 0
         self._received_audio_bytes = 0
@@ -83,6 +85,33 @@ class DiscreteTimeOpenAILiveAdapter(DiscreteTimeOpenAIAdapter):
                 trace_path=self._trace_path,
             )
         super().connect(system_prompt, tools, vad_config, modality)
+        self._session_counter += 1
+
+    def _make_audio_usage_record(self) -> UsageRecord | None:
+        """Cumulative session-audio meter for OpenAI Live ($/min WebRTC session).
+
+        In the discrete-time simulation, cumulative user audio equals elapsed
+        session audio time. Cumulative semantics + per-session scope keep
+        re-reads and the final flush at disconnect from double counting.
+        """
+        if self._cumulative_user_audio_ms <= 0:
+            return None
+        return UsageRecord(
+            provider="openai_live",
+            model=self.model or self.provider.model,
+            component="realtime",
+            semantics="cumulative",
+            scope_id=f"audio-session-{self._session_counter}",
+            audio_input_seconds=self._cumulative_user_audio_ms / 1000,
+        )
+
+    def get_usage_records(self) -> list[UsageRecord]:
+        """Ledger records plus the live session-audio meter (if connected)."""
+        records = super().get_usage_records()
+        live_audio = self._make_audio_usage_record()
+        if live_audio is not None:
+            records.append(live_audio)
+        return records
 
     async def _execute_tick(
         self, user_audio: bytes, tick_number: int, result: TickResult, tick_start: float
@@ -122,6 +151,20 @@ class DiscreteTimeOpenAILiveAdapter(DiscreteTimeOpenAIAdapter):
             event = event.model_copy(
                 update={"delta": base64.b64encode(audio).decode("ascii")}
             )
+        if isinstance(event, ResponseDoneEvent):
+            result.events.append(event)
+            if event.usage:
+                # Informational only: OpenAI Live bills the active WebRTC session
+                # per audio-minute (see _make_audio_usage_record), not per token.
+                record = UsageRecord.from_openai_realtime_usage(
+                    event.usage,
+                    provider="openai_live",
+                    model=self.model or self.provider.model,
+                    scope_id=event.response_id,
+                )
+                record.billable = False
+                self.record_usage(record)
+            return
         await super()._process_event(result, event)
 
     def run_tick(self, user_audio: bytes, tick_number: int | None = None) -> TickResult:
@@ -200,6 +243,10 @@ class DiscreteTimeOpenAILiveAdapter(DiscreteTimeOpenAIAdapter):
         await super()._async_disconnect()
 
     def disconnect(self) -> None:
+        if self._connected:
+            audio_record = self._make_audio_usage_record()
+            if audio_record is not None:
+                self._usage_records.append(audio_record)
         super().disconnect()
         self._converter.reset()
 

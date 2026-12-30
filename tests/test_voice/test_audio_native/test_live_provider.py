@@ -24,6 +24,7 @@ from tau2.voice.audio_native.openai.discrete_time_adapter import (
 from tau2.voice.audio_native.openai.events import (
     AudioDeltaEvent,
     FunctionCallArgumentsDoneEvent,
+    ResponseDoneEvent,
 )
 from tau2.voice.audio_native.openai.live_adapter import DiscreteTimeOpenAILiveAdapter
 from tau2.voice.audio_native.openai.live_provider import (
@@ -33,6 +34,7 @@ from tau2.voice.audio_native.openai.live_provider import (
     _LiveInputAudioTrack,
 )
 from tau2.voice.audio_native.tick_result import TickResult
+from tau2.voice.pricing import build_session_usage, compute_tick_cost
 
 
 @pytest.fixture
@@ -385,3 +387,55 @@ def test_missing_close_ack_does_not_invalidate_completed_task(provider, monkeypa
     with pytest.raises(ConnectionError, match="during conversation"):
         provider._closing = False
         provider._normalize_event({"type": "session.closed"})
+
+
+def test_live_adapter_meters_session_minutes_and_marks_response_done_non_billable(
+    monkeypatch,
+):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only")
+    adapter = DiscreteTimeOpenAILiveAdapter(
+        tick_duration_ms=200,
+        model="gpt-live-1.1",
+        config=LiveConfig(backend_model="test-backend"),
+    )
+    provider = adapter.provider
+    assert isinstance(provider, OpenAILiveProvider)
+    provider._peer = Mock(connectionState="connected")
+    provider.send_audio = AsyncMock()
+    provider.disconnect = AsyncMock()
+    provider._record = Mock()
+
+    adapter._bg_loop.start()
+    adapter._connected = True
+    adapter._session_counter = 1
+    try:
+        provider._events.put_nowait(
+            {
+                "type": "response.done",
+                "response": {
+                    "id": "resp-live-1",
+                    "status": "completed",
+                    "usage": {"input_tokens": 250, "output_tokens": 60},
+                },
+            }
+        )
+        # 3 ticks x 200 ms (1600 bytes at 8 kHz mu-law) = 600 ms (0.01 min)
+        ticks = [adapter.run_tick(b"\xff" * 1600) for _ in range(3)]
+        assert any(isinstance(e, ResponseDoneEvent) for e in ticks[0].events)
+        assert len(ticks[0].usage_records) == 1
+        assert ticks[0].usage_records[0].provider == "openai_live"
+        assert ticks[0].usage_records[0].billable is False
+        assert compute_tick_cost(ticks[0].usage_records) == 0.0
+
+        live_records = adapter.get_usage_records()
+        live_usage = build_session_usage(live_records)
+        assert live_usage.cost == pytest.approx((0.6 / 60) * 0.05)
+    finally:
+        adapter.disconnect()
+
+    flushed_records = adapter.get_usage_records()
+    flushed_usage = build_session_usage(flushed_records)
+    assert flushed_usage.cost == pytest.approx((0.6 / 60) * 0.05)
+    assert flushed_usage.cost_breakdown == {
+        "realtime:openai_live/gpt-live-1.1": pytest.approx((0.6 / 60) * 0.05)
+    }
