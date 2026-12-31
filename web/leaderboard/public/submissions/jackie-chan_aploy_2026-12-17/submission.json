@@ -65,7 +65,7 @@
     },
     {
       "title": "Pawly Open-Source SDK & CLI (GitHub)",
-      "url": "https://github.com/dustin-aploy/open_pawly",
+      "url": "https://github.com/dustin-aploy/pawly",
       "type": "github"
     }
   ],
@@ -73,11 +73,11 @@
     "evaluation_date": "2026-12-16",
     "tau2_bench_version": "1.0.1",
     "user_simulator": "openai/gpt-6-luna",
-    "notes": "Jackie Chan is powered by Pawly (Aploy / Neuma AI). The system is built around AWM (Action World Model), a zero-prompt-invasion action execution layer that models tool dynamics, action contracts, state transitions, and runtime verification behind the standard agent interface while leaving all benchmark-supplied agent and user system prompts completely unmodified (0 bytes added). Evaluated with AWM-guided adaptive routing (capped at <= high reasoning) and hybrid retrieval for banking_knowledge (retrieval_config: openai_embeddings_grep) across all 375 base-split tasks x 4 independent trials = 1,500 simulations (seed 300, 0 infrastructure errors).",
+    "notes": "Jackie Chan is powered by Pawly (Aploy / Neuma AI) using AWM (Action World Model), a zero-prompt-invasion action execution layer behind the standard agent interface (0 bytes modified in any benchmark-supplied agent or user system prompt). Model routing: Pawly's Lagrangian compute router routes agent requests across three OpenAI models (all capped at <= high reasoning effort): openai/gpt-6-luna, openai/gpt-6.1-terra, and openai/gpt-6.1-sol. Per-domain routing across the 1,500 submitted simulations: airline (200 sims: 140 gpt-6.1-terra only, 39 gpt-6.1-terra -> gpt-6.1-sol escalation, 21 gpt-6.1-sol only; 1,379 terra / 383 sol assistant turns); retail (456 sims: 434 gpt-6.1-terra only, 22 gpt-6.1-terra -> gpt-6.1-sol escalation; 3,786 terra / 43 sol turns); telecom (456 sims: 290 gpt-6-luna only, 76 gpt-6-luna -> gpt-6.1-sol escalation, 90 gpt-6.1-sol only; 3,829 luna / 1,893 sol turns); banking_knowledge (388 sims: 388/388 100% routed to gpt-6.1-sol; 8,150 sol turns) with retrieval_config openai_embeddings_grep (top_k=10) paired with local 3-way RRF (BM25+ + Qwen3-Embedding-0.6B + OpenAI Dense). Banking task/grading version: all 4 domains were evaluated live on unmodified sierra-research/tau2-bench commit 4ce7c0397c1eb65c9bbe59aeacfe1ca44a1cd699 (2026-10-06, pyproject version 1.0.1, pre-2.0.0), whose banking_knowledge tasks and grading code are byte-identical to the frozen v1.0.1 tag (fc0055dc4e) and include all v1.0.1 banking_knowledge fixes (#329, #397, #402, #403, #374, #388; per v1.0.1 release notes, banking_knowledge scores are not comparable across the 1.0.1 boundary). All 388 banking_knowledge simulations were graded live under v1.0.1 with no re-grading on 2.0/main (task_102 uses v1.0.1 tasks/task_102.json with DB + NL_ASSERTION; all 4 trials scored DB=0.0, NL_ASSERTION=0.0, reward=0.0). Both the user simulator and the NL-assertion judge used openai/gpt-6-luna (reasoning_effort=medium). Trajectory info.git_commit records 06bdd8d1ebbd65e7f8034bcc7ae95c19985a7206 because tau2's get_commit_hash() ran in our outer harness working directory; tau2-bench source and task data at 4ce7c0397c were 100% unmodified. Evaluated across all 375 base-split tasks x 4 trials = 1,500 simulations (seed 300, 0 infrastructure errors).",
     "verification": {
       "modified_prompts": false,
       "omitted_questions": false,
-      "details": "100% unmodified official tau2-bench v1.0.1 tasks, environments, user simulator prompts, and agent system prompts (1,500/1,500 episodes verified zero_prompt_invasion=True). All 375 tasks x 4 trials = 1,500 simulations scored with 0 errors."
+      "details": "100% unmodified official tau2-bench v1.0.1 (commit 4ce7c0397c, banking_knowledge tasks and grading identical to frozen v1.0.1 tag fc0055dc4e; live-graded under v1.0.1 with no re-grading). All 1,500/1,500 episodes verified zero_prompt_invasion=True (0 bytes added to agent or user prompts). Routed models: openai/gpt-6-luna, openai/gpt-6.1-terra, openai/gpt-6.1-sol (<= high reasoning); user simulator and NL-assertion judge: openai/gpt-6-luna (medium). All 375 tasks x 4 trials = 1,500 simulations scored with 0 errors."
     }
   },
   "voice_config": null,
