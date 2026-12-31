@@ -1,8 +1,11 @@
 """Core imports and the CLI must work without the optional ``voice`` extra."""
 
+import importlib.metadata
 import subprocess
 import sys
 import textwrap
+
+from packaging.requirements import Requirement
 
 # Modules only the ``voice`` extra installs (not transitive core dependencies).
 VOICE_EXTRA_MODULES = (
@@ -81,3 +84,16 @@ def test_cli_help_without_voice_extras():
     )
     assert result.returncode == 0, result.stderr
     assert "usage" in result.stdout.lower()
+
+
+def test_core_declares_audioop_backport_on_python_313():
+    # Core `import tau2` imports audioop, which Python 3.13 removed from the stdlib.
+    requirements = [Requirement(r) for r in importlib.metadata.requires("tau2")]
+    assert any(
+        r.name == "audioop-lts"
+        and (
+            r.marker is None
+            or r.marker.evaluate({"python_version": "3.13", "extra": ""})
+        )
+        for r in requirements
+    )

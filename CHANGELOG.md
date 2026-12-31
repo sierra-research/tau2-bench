@@ -88,6 +88,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   excluded. `VerdictFingerprint` gains `input_error_units`, so voice-v2
   packages prepared before this change must be re-prepared.
 
+### Fixed
+- `import tau2` works on Python 3.13, which `requires-python` allows: core
+  imports `audioop`, removed from the standard library in 3.13, so the
+  `audioop-lts` backport is now a core dependency on 3.13.
+
 ## [2.0.0] - 2026-10-19
 
 > **⚠️ Scoring change — scores are not comparable with 1.x.** Communication checks,
