@@ -43,11 +43,12 @@ by at least 10 events — a partial mean would not be comparable across rows —
 and an Overall value is additionally hidden if any contributing domain rate
 falls below that threshold.
 
-These definitions and all detection windows are identical to the τ-voice
-paper's analysis pipeline; the implementation lives in
+These definitions and all detection windows match the τ-voice paper's
+analysis pipeline, with one correction (metrics version 1.1): in-turn vocal
+tics no longer relabel a real caller turn as a selectivity event (see
+Selectivity events below). The implementation lives in
 [`src/tau2/metrics/voice_interaction_metrics.py`](../src/tau2/metrics/voice_interaction_metrics.py)
-and is guarded by a golden parity test against the original pipeline's output
-(`tests/test_voice/test_interaction_metrics/`).
+and is guarded by a golden test (`tests/test_voice/test_interaction_metrics/`).
 
 ## How events are detected
 
@@ -109,6 +110,12 @@ When a user segment starting during agent speech matches several categories,
 classification priority is: backchannel > vocal tic > non-directed speech >
 real interruption. Vocal tics and non-directed speech occurring during
 silence (out-of-turn effects) are also scored.
+
+Only *standalone* inserts are selectivity events: a vocal tic spliced into a
+real caller utterance (`speech_effects.speech_insert` on speech ticks) does
+not relabel the whole turn, so answering that turn is a response and yielding
+to it mid-agent-speech is a yield, not a vocal-tic error. Standalone inserts
+arrive via `source_effects` on non-speech ticks.
 
 ## Detection windows
 
