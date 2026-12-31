@@ -198,6 +198,7 @@ def evaluate_simulation(
             task=task,
             full_trajectory=trajectory,
             tool_types=tool_types,
+            solo_mode=solo_mode,
         )
     elif evaluation_type in {EvaluationType.ALL, EvaluationType.ALL_WITH_NL_ASSERTIONS}:
         env_reward_info = EnvEvaluator.calculate_reward(
@@ -212,6 +213,7 @@ def evaluate_simulation(
             task=task,
             full_trajectory=trajectory,
             tool_types=tool_types,
+            solo_mode=solo_mode,
         )
         communicate_reward_info = None
         if RewardType.COMMUNICATE in task.evaluation_criteria.reward_basis:
@@ -306,6 +308,7 @@ def evaluate_simulation(
             task=task,
             full_trajectory=trajectory,
             tool_types=tool_types,
+            solo_mode=solo_mode,
         )
         communicate_reward_info = CommEvaluator.calculate_reward(
             task=task,

@@ -1,3 +1,4 @@
+from collections import defaultdict, deque
 from typing import Optional
 
 from tau2.data_model.message import (
@@ -5,6 +6,7 @@ from tau2.data_model.message import (
     Message,
     Tick,
     ToolCall,
+    ToolMessage,
     UserMessage,
 )
 from tau2.data_model.simulation import ActionCheck, RewardInfo
@@ -13,10 +15,27 @@ from tau2.environment.toolkit import ToolType
 from tau2.evaluator.evaluator_base import EvaluatorBase
 
 
+def _without_rejected_calls(
+    calls: list[ToolCall], results: list[ToolMessage]
+) -> list[ToolCall]:
+    # IDs may be empty or reused. Pair results in order within this turn only.
+    statuses = defaultdict(deque)
+    for result in results:
+        statuses[result.id, result.requestor].append(result.execution_status)
+
+    accepted = []
+    for call in calls:
+        pending = statuses[call.id, call.requestor]
+        if not pending or pending.popleft() != "rejected":
+            accepted.append(call)
+    return accepted
+
+
 def _check_actions(
     predicted_tool_calls: list[ToolCall],
     golden_actions: list[Action],
     tool_types: Optional[dict[str, ToolType]] = None,
+    solo_mode: bool = False,
 ) -> list[ActionCheck]:
     """
     Check if all the gold actions are in the predicted tool calls.
@@ -25,6 +44,7 @@ def _check_actions(
         predicted_tool_calls: List of tool calls made during the simulation.
         golden_actions: List of expected actions from evaluation criteria.
         tool_types: Optional mapping of tool names to their types (read/write/think/generic).
+        solo_mode: Whether the assistant also executes user tools.
 
     Returns:
         List of ActionCheck results for each golden action.
@@ -33,7 +53,9 @@ def _check_actions(
     for gold_action in golden_actions:
         found = False
         for pred_tool_call in predicted_tool_calls:
-            if gold_action.compare_with_tool_call(pred_tool_call):
+            if pred_tool_call.requestor == (
+                "assistant" if solo_mode else gold_action.requestor
+            ) and gold_action.compare_with_tool_call(pred_tool_call):
                 found = True
                 break
         if found:
@@ -70,6 +92,7 @@ class ActionEvaluator(EvaluatorBase[Message]):
         task: Task,
         full_trajectory: list[Message],
         tool_types: Optional[dict[str, ToolType]] = None,
+        solo_mode: bool = False,
     ) -> RewardInfo:
         """
         Calculate the reward based on whether the agent performed the required actions.
@@ -78,6 +101,7 @@ class ActionEvaluator(EvaluatorBase[Message]):
             task: The task containing evaluation criteria.
             full_trajectory: List of messages from the simulation.
             tool_types: Optional mapping of tool names to their types (read/write/think/generic).
+            solo_mode: Whether the assistant also executes user tools.
         """
         if task.evaluation_criteria is None:
             return RewardInfo(
@@ -95,7 +119,7 @@ class ActionEvaluator(EvaluatorBase[Message]):
             )
 
         action_checks = cls.evaluate_actions(
-            full_trajectory, golden_actions, tool_types
+            full_trajectory, golden_actions, tool_types, solo_mode
         )
 
         # Calculate reward: 1 if all expectations are met, 0 otherwise
@@ -111,7 +135,7 @@ class ActionEvaluator(EvaluatorBase[Message]):
     @classmethod
     def extract_tool_calls(cls, full_trajectory: list[Message]) -> list[ToolCall]:
         """
-        Extract all tool calls from a message trajectory.
+        Extract tool calls that the orchestrator did not reject.
 
         Args:
             full_trajectory: List of messages from the simulation.
@@ -120,12 +144,16 @@ class ActionEvaluator(EvaluatorBase[Message]):
             List of ToolCall objects extracted from AssistantMessage and UserMessage.
         """
         tool_calls: list[ToolCall] = []
+        calls = []
+        results = []
         for message in full_trajectory:
-            if (
-                isinstance(message, AssistantMessage)
-                or isinstance(message, UserMessage)
-            ) and message.is_tool_call():
-                tool_calls.extend(message.tool_calls)
+            if isinstance(message, ToolMessage):
+                results.append(message)
+            elif isinstance(message, (AssistantMessage, UserMessage)):
+                tool_calls.extend(_without_rejected_calls(calls, results))
+                calls = message.tool_calls or []
+                results = []
+        tool_calls.extend(_without_rejected_calls(calls, results))
         return tool_calls
 
     @classmethod
@@ -134,6 +162,7 @@ class ActionEvaluator(EvaluatorBase[Message]):
         full_trajectory: list[Message],
         golden_actions: list[Action],
         tool_types: Optional[dict[str, ToolType]] = None,
+        solo_mode: bool = False,
     ) -> list[ActionCheck]:
         """
         Evaluate whether the agent performed the expected actions.
@@ -142,12 +171,15 @@ class ActionEvaluator(EvaluatorBase[Message]):
             full_trajectory: List of messages from the simulation.
             golden_actions: List of expected actions from evaluation criteria.
             tool_types: Optional mapping of tool names to their types (read/write/think/generic).
+            solo_mode: Whether the assistant also executes user tools.
         """
         if len(golden_actions) == 0:
             return []
 
         predicted_tool_calls = cls.extract_tool_calls(full_trajectory)
-        return _check_actions(predicted_tool_calls, golden_actions, tool_types)
+        return _check_actions(
+            predicted_tool_calls, golden_actions, tool_types, solo_mode
+        )
 
 
 class FullDuplexActionEvaluator(EvaluatorBase[Tick]):
@@ -161,6 +193,7 @@ class FullDuplexActionEvaluator(EvaluatorBase[Tick]):
         task: Task,
         full_trajectory: list[Tick],
         tool_types: Optional[dict[str, ToolType]] = None,
+        solo_mode: bool = False,
     ) -> RewardInfo:
         """
         Calculate the reward based on whether the agent performed the required actions.
@@ -169,6 +202,7 @@ class FullDuplexActionEvaluator(EvaluatorBase[Tick]):
             task: The task containing evaluation criteria.
             full_trajectory: List of Tick objects from full-duplex simulation.
             tool_types: Optional mapping of tool names to their types (read/write/think/generic).
+            solo_mode: Whether the assistant also executes user tools.
         """
         if task.evaluation_criteria is None:
             return RewardInfo(
@@ -186,7 +220,7 @@ class FullDuplexActionEvaluator(EvaluatorBase[Tick]):
             )
 
         action_checks = cls.evaluate_actions(
-            full_trajectory, golden_actions, tool_types
+            full_trajectory, golden_actions, tool_types, solo_mode
         )
 
         # Calculate reward: 1 if all expectations are met, 0 otherwise
@@ -202,7 +236,7 @@ class FullDuplexActionEvaluator(EvaluatorBase[Tick]):
     @classmethod
     def extract_tool_calls(cls, full_trajectory: list[Tick]) -> list[ToolCall]:
         """
-        Extract all tool calls from a tick trajectory.
+        Extract tool calls that the orchestrator did not reject.
 
         Args:
             full_trajectory: List of Tick objects from full-duplex simulation.
@@ -212,8 +246,12 @@ class FullDuplexActionEvaluator(EvaluatorBase[Tick]):
         """
         tool_calls: list[ToolCall] = []
         for tick in full_trajectory:
-            tool_calls.extend(tick.user_tool_calls)
-            tool_calls.extend(tick.agent_tool_calls)
+            tool_calls.extend(
+                _without_rejected_calls(tick.user_tool_calls, tick.user_tool_results)
+            )
+            tool_calls.extend(
+                _without_rejected_calls(tick.agent_tool_calls, tick.agent_tool_results)
+            )
         return tool_calls
 
     @classmethod
@@ -222,6 +260,7 @@ class FullDuplexActionEvaluator(EvaluatorBase[Tick]):
         full_trajectory: list[Tick],
         golden_actions: list[Action],
         tool_types: Optional[dict[str, ToolType]] = None,
+        solo_mode: bool = False,
     ) -> list[ActionCheck]:
         """
         Evaluate whether the agent performed the expected actions.
@@ -230,9 +269,12 @@ class FullDuplexActionEvaluator(EvaluatorBase[Tick]):
             full_trajectory: List of Tick objects from full-duplex simulation.
             golden_actions: List of expected actions from evaluation criteria.
             tool_types: Optional mapping of tool names to their types (read/write/think/generic).
+            solo_mode: Whether the assistant also executes user tools.
         """
         if len(golden_actions) == 0:
             return []
 
         predicted_tool_calls = cls.extract_tool_calls(full_trajectory)
-        return _check_actions(predicted_tool_calls, golden_actions, tool_types)
+        return _check_actions(
+            predicted_tool_calls, golden_actions, tool_types, solo_mode
+        )
