@@ -16,6 +16,7 @@ from tau2.data_model.simulation import (
     UserInfo,
 )
 from tau2.data_model.tasks import EvaluationCriteria, Task, UserScenario
+from tau2.domains.airline.environment import get_tasks
 from tau2.environment.environment import EnvironmentInfo
 from tau2.runner.checkpoint import create_checkpoint_fns, try_resume
 from tau2.utils.io_utils import load_results_dict
@@ -72,6 +73,20 @@ def sample_results():
             _make_sim("t1", trial=0, seed=42),
         ],
     )
+
+
+def test_task_metrics_without_evaluation_criteria():
+    task = get_tasks()[0]
+    without_criteria = Task.model_validate(
+        task.model_dump(exclude={"evaluation_criteria"})
+    )
+    assert Results._task_metrics(without_criteria) == {
+        "task_num_agent_actions": 0,
+        "task_num_user_actions": 0,
+        "task_num_actions": 0,
+        "task_num_env_assertions": 0,
+        "task_num_nl_assertions": 0,
+    }
 
 
 # ---- Format detection ----
