@@ -1,0 +1,40 @@
+{
+  "model_name": "gpt-live-1.2",
+  "model_organization": "OpenAI",
+  "submitting_organization": "OpenAI",
+  "submission_date": "2026-12-13",
+  "contact_info": {
+    "email": "jiayuhuang@openai.com",
+    "name": "Jiayu Huang",
+    "github": "jiayuhuang-openai"
+  },
+  "submission_type": "standard",
+  "references": [
+    {
+      "title": "OpenAI Live session setup and WebRTC implementation",
+      "url": "https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/src/tau2/voice/audio_native/openai/live_provider.py",
+      "type": null
+    },
+    {
+      "title": "Caller hallucination review",
+      "url": "https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/src/tau2/evaluator/hallucination_reviewer.py",
+      "type": null
+    },
+    {
+      "title": "Retry and retention rules",
+      "url": "https://github.com/sierra-research/tau2-bench/blob/d92229001ad574251e4696545abcae1e74c3edaf/src/tau2/runner/batch.py",
+      "type": null
+    },
+    {
+      "title": "Session and caller review adapter",
+      "url": "https://drive.google.com/file/d/1P1_UIw-sQsr1ETfIRbOjkkIZKYuc8VtM/view",
+      "type": null
+    }
+  ],
+  "notes": "We request Standard classification, pending Sierra review. GPT Live used High reasoning, priority processing and native audio. We used Sierra’s v1.1 user simulator with GPT-5.5 Low as caller, two ElevenLabs v3 voices per language, regular speech and seed 300. We lacked access to Claude Opus 4.5, so GPT-5.5 Low reviewed simulated callers for hallucinations. This check can trigger new attempts and change which call we retain. We kept session prompts, review instructions and task grading unchanged. We tested many instructions on public tasks from this evaluation and fixed our choices for the run. After an interruption, we preserved 272 grades and restarted only ungraded calls. Worker failure may reset the three-retry allowance. Local preparation stopped because Gemini hit its output limit on 27 of 18,891 speech-fidelity clips (0.143%), above the 0.1% ceiling.",
+  "schema_version": "benchmark-metadata-v1",
+  "agent_provider": "openai_live",
+  "agent_model": "gpt-live-aji-alpha",
+  "evidence": "matrix",
+  "trajectories": "s3://sierra-tau-bench-public/submissions/gpt-live-1-2_openai_2026-12-13"
+}

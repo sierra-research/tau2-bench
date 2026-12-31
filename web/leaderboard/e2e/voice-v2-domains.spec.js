@@ -33,6 +33,7 @@ const pass3 = score => {
 const core = submission('voice-v2', ['airline', 'retail', 'telecom'], (l, d) => (40 + 5 * l + 10 * d) / 100)
 const packages = {
   fixture_core: { 'benchmark-metadata.json': metadata('fixture-live', 'gemini'), 'benchmark-submission.json': core },
+  fixture_core_only: { 'benchmark-metadata.json': metadata('fixture-core-only', 'gemini'), 'benchmark-submission.json': core },
   // A second voice-v2 package for the same agent is dropped, not a second row.
   fixture_core_duplicate: { 'benchmark-metadata.json': metadata('fixture-live', 'gemini'), 'benchmark-submission.json': submission('voice-v2', ['airline', 'retail', 'telecom'], () => 0.99) },
   // Same agent as fixture_core: fills its Banking row.
@@ -47,7 +48,7 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/voice-leaderboard.json', route => route.fulfill({ status: 404, body: '' }))
   await page.route('**/submissions/manifest.json', async route => {
     const manifest = await (await route.fetch()).json()
-    await route.fulfill({ json: { ...manifest, voice_v2_submissions: ['fixture_core', 'fixture_core_duplicate'], voice_v2_domain_submissions: ['fixture_banking', 'fixture_entity'] } })
+    await route.fulfill({ json: { ...manifest, voice_v2_submissions: ['fixture_core', 'fixture_core_duplicate', 'fixture_core_only'], voice_v2_domain_submissions: ['fixture_banking', 'fixture_entity'] } })
   })
   await page.route('**/submissions/fixture_*/*', route => {
     const [dir, file] = route.request().url().split('/').slice(-2)
@@ -67,13 +68,14 @@ const selectDomain = (page, name) => page.locator('.mv-domain-toggle button', { 
 test('domain and duplicate packages never change Overall or add Overall rows', async ({ page }) => {
   await page.goto('/leaderboard?benchmark=voice')
   const table = page.locator('.mv-leaderboard-table')
-  await expect(table.locator('tr.mv-package-row')).toHaveCount(1)
+  await expect(table.locator('tr.mv-package-row')).toHaveCount(2)
   await expect(table.locator('tr[data-package="fixture_core"] td[data-metric="task"]')).toContainText(percent(core.summary.score))
 })
 
 test('banking fills the matching voice-v2 row', async ({ page }) => {
   await page.goto('/leaderboard?benchmark=voice')
   await selectDomain(page, 'Banking')
+  await expect(page.locator('.mv-leaderboard-table tr.mv-package-row')).toHaveCount(1)
   const row = page.locator('.mv-leaderboard-table tr[data-package="fixture_core"]')
   await expect(row.locator('td[data-metric="task"]')).toContainText(percent(packages.fixture_banking['benchmark-submission.json'].summary.score))
   await row.locator('.mv-model-trigger').click()
@@ -92,7 +94,7 @@ test('an entity package without voice-v2 appears only under Intake, scored by Pa
   await expect(table.locator('thead .mv-metric-header')).toHaveText(['Task completion (pass^3) ↑ •'])
   const row = table.locator('tr[data-package="fixture_entity"]')
   await expect(row.locator('td[data-metric="task"]')).toContainText(percent(packages.fixture_entity['benchmark-pass3.json'].score))
-  await expect(table.locator('tr[data-package="fixture_core"] td[data-metric="task"]')).toHaveText('—')
+  await expect(table.locator('tr.mv-package-row')).toHaveCount(1)
   await row.locator('.mv-model-trigger').click()
   const detail = page.locator('.mv-leaderboard-table .mv-detail')
   await expect(detail.locator('tr[data-factor="intake"] td[data-language="en"]')).toHaveText('20.0%')
@@ -100,6 +102,12 @@ test('an entity package without voice-v2 appears only under Intake, scored by Pa
   await expect(detail.locator('tr[data-factor="all"] td[data-language="all"]')).toHaveText('—')
   await selectDomain(page, 'Airline')
   await expect(row).toHaveCount(0)
+})
+
+test('Intake ranks a zero Pass^3 score', async ({ page }) => {
+  await page.route('**/fixture_entity/benchmark-pass3.json', route => route.fulfill({ json: pass3(() => 0) }))
+  await page.goto('/leaderboard?benchmark=voice&domain=intake')
+  await expect(page.locator('.mv-leaderboard-table td[data-metric="task"]')).toHaveText(['0.0%'])
 })
 
 test('moving to /progress shows the English progress view', async ({ page }) => {
