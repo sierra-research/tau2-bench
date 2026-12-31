@@ -164,8 +164,8 @@ class AudioNativeConfig(BaseModel):
     realtime_generation: Optional[bool] = Field(
         default=None,
         description="Whether user LLM and TTS generation run without blocking audio ticks. "
-        "Defaults to enabled for openai_live, avartha_pipecat, and resia_fullplex "
-        "and disabled for other providers.",
+        "Defaults to enabled for openai_live, avartha_pipecat, resia_fullplex, atoms, "
+        "and gemini, and disabled for other providers.",
     )
 
     @property
@@ -178,6 +178,7 @@ class AudioNativeConfig(BaseModel):
             "avartha_pipecat",
             "resia_fullplex",
             "atoms",
+            "gemini",
         )
 
     @model_validator(mode="after")

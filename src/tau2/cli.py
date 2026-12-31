@@ -337,8 +337,8 @@ def add_run_args(parser):
         action=argparse.BooleanOptionalAction,
         default=None,
         help="Run user LLM/TTS generation without blocking audio ticks. "
-        "Defaults to enabled for openai_live and avartha_pipecat and disabled for "
-        "other providers. "
+        "Defaults to enabled for openai_live, avartha_pipecat, resia_fullplex, atoms, "
+        "and gemini, and disabled for other providers. "
         "Use --no-realtime-generation to disable.",
     )
     parser.add_argument(

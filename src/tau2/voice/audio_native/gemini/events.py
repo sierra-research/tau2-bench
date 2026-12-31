@@ -92,6 +92,12 @@ class GeminiInterruptionEvent(BaseGeminiEvent):
     # No audio_start_ms like OpenAI - Gemini doesn't provide this
 
 
+class GeminiSpeechStartedEvent(BaseGeminiEvent):
+    """User started speaking (VAD speech-started signal)."""
+
+    type: Literal["speech_started"] = "speech_started"
+
+
 class GeminiTurnCompleteEvent(BaseGeminiEvent):
     """Model finished its turn (done speaking)."""
 
@@ -189,6 +195,7 @@ GeminiEvent = Union[
     GeminiAudioDoneEvent,
     GeminiTextDeltaEvent,
     GeminiInputTranscriptionEvent,
+    GeminiSpeechStartedEvent,
     GeminiInterruptionEvent,
     GeminiTurnCompleteEvent,
     GeminiFunctionCallDoneEvent,

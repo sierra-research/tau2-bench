@@ -177,6 +177,7 @@ class DiscreteTimeAgentState(StreamingState[ValidAgentInputMessage, AssistantMes
 
     # Provider stall detection
     consecutive_inactive_ticks: int = 0
+    speech_started_pending: bool = False
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -516,10 +517,28 @@ class DiscreteTimeAudioNativeAgent(FullDuplexAgent[DiscreteTimeAgentState]):
 
         state.last_tick_result = tick_result
 
-        # Check for provider inactivity (warning only, does not raise)
+        user_speaking = self.speech_detection(participant_chunk)
+        vad_speech_started = False
+        for vad_event in tick_result.vad_events:
+            if vad_event in ("speech_started", "interrupted"):
+                state.speech_started_pending = True
+                vad_speech_started = True
+            elif vad_event == "speech_stopped":
+                state.speech_started_pending = False
+                vad_speech_started = False
+
+        # Check for provider inactivity (warning only, does not raise).
+        # Continued user speech after a provider speech_started/interrupted signal
+        # is not a provider stall (the provider is waiting for end-of-speech).
         if tick_result.has_provider_activity:
             state.consecutive_inactive_ticks = 0
+            if not vad_speech_started and not user_speaking:
+                state.speech_started_pending = False
+        elif state.speech_started_pending and user_speaking:
+            state.consecutive_inactive_ticks = 0
         else:
+            if not user_speaking:
+                state.speech_started_pending = False
             state.consecutive_inactive_ticks += 1
             if self.max_inactive_seconds > 0:
                 inactive_ms = state.consecutive_inactive_ticks * self.tick_duration_ms

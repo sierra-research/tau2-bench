@@ -11,7 +11,7 @@ Uses SimpleNamespace mocks -- no real API calls needed.
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
@@ -23,6 +23,7 @@ from tau2.voice.audio_native.gemini.events import (
     GeminiInputTranscriptionEvent,
     GeminiInterruptionEvent,
     GeminiSessionResumptionEvent,
+    GeminiSpeechStartedEvent,
     GeminiTextDeltaEvent,
     GeminiTurnCompleteEvent,
     GeminiUnknownEvent,
@@ -643,3 +644,80 @@ class TestGeminiInputSampleRate:
             tick_duration_ms=200, input_sample_rate=16000
         )
         assert adapter.input_sample_rate == 16000
+
+
+class TestGeminiVoiceActivityAndBufferedPlayback:
+    """voice_activity parsing and adapter-tick provider activity."""
+
+    @pytest.mark.parametrize(
+        "va_type, expected",
+        [
+            ("SPEECH_STARTED", True),
+            ("START_OF_SPEECH", True),
+            ("ACTIVITY_START", True),
+            ("ACTIVITY_END", False),
+        ],
+    )
+    def test_voice_activity_start_produces_speech_started_event(
+        self, va_type, expected
+    ):
+        response = _empty_response(
+            voice_activity=SimpleNamespace(voice_activity_type=va_type)
+        )
+        events = _make_provider()._parse_response(response)
+        assert any(isinstance(e, GeminiSpeechStartedEvent) for e in events) is expected
+
+    @staticmethod
+    def _run_adapter_ticks(first_tick_events, n_ticks):
+        """Runs `n_ticks` adapter ticks; the provider emits events on tick 1 only."""
+        from tau2.voice.audio_native.gemini.discrete_time_adapter import (
+            DiscreteTimeGeminiAdapter,
+        )
+
+        class _Provider:
+            model = "models/gemini-live-1"
+            needs_reconnection = False
+            ticks = 0
+
+            async def send_audio(self, _audio):
+                pass
+
+            async def receive_events_for_duration(self, _duration):
+                self.ticks += 1
+                return first_tick_events if self.ticks == 1 else []
+
+        adapter = DiscreteTimeGeminiAdapter(
+            tick_duration_ms=200, send_audio_instant=True, provider=_Provider()
+        )
+        adapter._connected = True
+        adapter._bg_loop.start()
+        try:
+            silence = b"\x7f" * adapter.bytes_per_tick
+            with patch("asyncio.sleep", AsyncMock()):
+                return [
+                    adapter.run_tick(silence, tick_number=i)
+                    for i in range(1, n_ticks + 1)
+                ]
+        finally:
+            adapter.disconnect()
+
+    def test_fast_burst_buffered_playback_keeps_provider_activity(self):
+        # 46s of non-silent 24kHz PCM16 (48,000 bytes/s) arrives in one burst.
+        burst = b"\x00\x20\x00\xe0" * (46 * 12000)
+        results = self._run_adapter_ticks(
+            [
+                GeminiAudioDeltaEvent(type="audio.delta", data=burst, item_id="i1"),
+                GeminiTurnCompleteEvent(type="turn.complete"),
+            ],
+            n_ticks=231,
+        )
+        # Ticks 1-230 play buffered audio; once drained, quiet ticks are idle.
+        assert all(r.has_provider_activity for r in results[:230])
+        assert results[230].has_provider_activity is False
+
+    def test_speech_started_event_sets_vad_events_and_activity(self):
+        (result,) = self._run_adapter_ticks(
+            [GeminiSpeechStartedEvent(type="speech_started")], n_ticks=1
+        )
+        assert result.vad_events == ["speech_started"]
+        assert result.has_provider_activity is True
