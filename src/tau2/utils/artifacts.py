@@ -49,12 +49,13 @@ def write_artifact(artifact: BaseModel, output: Path) -> bool:
     # Publish complete bytes without replacing an existing artifact, including
     # when two writers race. A killed write leaves only a temporary file.
     with tempfile.NamedTemporaryFile(
-        mode="w", encoding="utf-8", dir=output.parent, delete=False
+        mode="w", encoding="utf-8", dir=output.parent, delete_on_close=False
     ) as stream:
         temporary = Path(stream.name)
+        stream.write(content)
+        # Windows needs the handle closed before the context removes the link.
+        stream.close()
         try:
-            stream.write(content)
-            stream.flush()
             os.link(temporary, output)
         except FileExistsError:
             if output.read_text(encoding="utf-8") == content:
@@ -62,6 +63,4 @@ def write_artifact(artifact: BaseModel, output: Path) -> bool:
             raise FileExistsError(
                 f"Artifact already exists; use a new output path: {output}"
             ) from None
-        finally:
-            temporary.unlink(missing_ok=True)
     return True
