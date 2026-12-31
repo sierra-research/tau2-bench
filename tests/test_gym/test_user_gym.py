@@ -77,6 +77,27 @@ def test_gym_user_properties():
     assert not GymUser.is_stop(msg)
 
 
+def test_gym_user_stop_without_final_message_keeps_history():
+    """stop() without a final message still exposes the message history."""
+    from tau2.data_model.message import AssistantMessage
+    from tau2.gym.gym_agent import GymUser, GymUserState
+
+    user = GymUser(tools=None, instructions="Test instructions")
+    state = GymUserState(
+        messages=[
+            AssistantMessage(role="assistant", content="Hi! How can I help you?"),
+            UserMessage(role="user", content="That is all, thanks. ###STOP###"),
+        ]
+    )
+
+    user.stop(None, state)
+
+    assert [m.content for m in user.observation] == [
+        "Hi! How can I help you?",
+        "That is all, thanks. ###STOP###",
+    ]
+
+
 def test_user_gym_env_no_solo_mode():
     """Test that UserGymEnv doesn't support solo mode."""
     env = UserGymEnv(

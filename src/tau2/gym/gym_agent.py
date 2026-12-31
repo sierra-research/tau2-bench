@@ -188,7 +188,7 @@ class GymAgent(HalfDuplexAgent):
         super().stop(message, state)
         history = deepcopy(state.messages) if state else []
         with self._lock:
-            self._observation = history + [message] if message else []
+            self._observation = history + [message] if message else history
             self._agent_turn_finished.set()
 
     def set_action(self, action_msg: AssistantMessage) -> None:
@@ -424,7 +424,7 @@ class GymUser(HalfDuplexUser):
         super().stop(message, state)
         history = deepcopy(state.messages) if state else []
         with self._lock:
-            self._observation = history + [message] if message else []
+            self._observation = history + [message] if message else history
             self._user_turn_finished.set()
 
     def set_action(self, action_msg: UserMessage) -> None:
