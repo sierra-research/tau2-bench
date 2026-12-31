@@ -607,18 +607,18 @@ def generate(
                 raise LLMResponseValidationError(
                     response_model.__name__, raw_responses, exc
                 ) from exc
-            attempt_messages.extend(
-                [
-                    reply,
-                    UserMessage(
-                        role="user",
-                        content=(
-                            "Your previous reply was invalid JSON or did not match "
-                            "the requested schema. Return only a corrected JSON "
-                            "object. Escape quotation marks and newlines in strings."
-                        ),
+            # Keep blank replies in raw_responses, but they are invalid chat history.
+            if reply.has_content() or reply.is_tool_call():
+                attempt_messages.append(reply)
+            attempt_messages.append(
+                UserMessage(
+                    role="user",
+                    content=(
+                        "Your previous reply was invalid JSON or did not match "
+                        "the requested schema. Return only a corrected JSON "
+                        "object. Escape quotation marks and newlines in strings."
                     ),
-                ]
+                )
             )
     raise AssertionError("response validation loop did not return or raise")
 
