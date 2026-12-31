@@ -1,0 +1,73 @@
+{
+  "model_name": "Corin Gemini Adapter",
+  "model_organization": "Corin AI",
+  "submitting_organization": "Corin AI",
+  "submission_date": "2026-12-31",
+  "submission_type": "custom",
+  "modality": "text",
+  "contact_info": {
+    "email": "hello@corin.ai",
+    "name": "Corin Engineering",
+    "github": "0xamlab"
+  },
+  "results": {
+    "retail": {
+      "pass_1": 43.20175438596491,
+      "pass_2": 28.50877192982456,
+      "pass_3": 23.24561403508772,
+      "pass_4": 21.052631578947366
+    },
+    "airline": {
+      "pass_1": 64.5,
+      "pass_2": 56.00000000000001,
+      "pass_3": 52.0,
+      "pass_4": 50.0
+    },
+    "telecom": {
+      "pass_1": 84.86842105263158,
+      "pass_2": 75.43859649122807,
+      "pass_3": 69.2982456140351,
+      "pass_4": 65.78947368421053
+    }
+  },
+  "is_new": true,
+  "trajectories_available": true,
+  "trajectory_files": {
+    "airline": "airline_results.json",
+    "retail": "retail_results.json",
+    "telecom": "telecom_results.json"
+  },
+  "references": [
+    {
+      "title": "Adapter source",
+      "url": "https://github.com/0xamlab/corin-benchmark-evidence/releases/download/v2026.12.31/corin_tau2_adapter.py",
+      "type": "github"
+    },
+    {
+      "title": "Exact commands and settings",
+      "url": "https://github.com/0xamlab/corin-benchmark-evidence/releases/download/v2026.12.31/REPRODUCE.md",
+      "type": "documentation"
+    },
+    {
+      "title": "Packages, trajectories, and checksums",
+      "url": "https://github.com/0xamlab/corin-benchmark-evidence/releases/tag/v2026.12.31",
+      "type": "github"
+    },
+    {
+      "title": "Runner source",
+      "url": "https://github.com/0xamlab/corin-benchmark-evidence/releases/download/v2026.12.31/run_corin_tau2.py",
+      "type": "github"
+    }
+  ],
+  "methodology": {
+    "evaluation_date": "2026-12-31",
+    "tau2_bench_version": "1.0.1 (fc0055dc4e0a316c3f83133267fbd6faaa770992)",
+    "user_simulator": "gemini/gemini-3-flash-preview",
+    "notes": "Custom corin_agent using gemini-3.1-pro-preview at temperature 0.0 through Google's OpenAI-compatible endpoint; this is a single-model HTTP adapter, not a multi-model router. Four trials per task at seed 300 on v1.0.1 commit fc0055dc4e0a316c3f83133267fbd6faaa770992: 50 airline, 114 retail, and 114 telecom tasks, including every reviewed ID. User simulator gemini/gemini-3-flash-preview at temperature 0.0. NL assertions judge gemini/gemini-3.1-pro-preview at temperature 0.0 with JSON-object responses; v1.0.1 judge prompts and reward calculations are unchanged. Exact commands, source, hashes, and trajectories are linked. The submitter used no tau-bench tasks, rewards, or evaluation data for training or tuning; Gemini models were used off the shelf and provider pretraining data is unknown to the submitter.",
+    "verification": {
+      "modified_prompts": true,
+      "omitted_questions": false,
+      "details": "A fixed agent instruction is prepended to the unmodified domain policy. The adapter maintains typed history, preserves Gemini thought-signature transport metadata, and enforces content/tool-call XOR. v1.0.1 task JSON, tools, user prompts, evaluator prompts, and reward calculations are unchanged. All 50 airline, 114 retail, and 114 telecom base tasks were run; no task was omitted. The declared Gemini NL judge and JSON response format replace the release default judge configuration; no grading logic changed. No tau-bench training or tuning was performed by the submitter."
+    }
+  }
+}

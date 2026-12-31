@@ -1,0 +1,60 @@
+{
+  "model_name": "Corin Gemini Adapter Banking",
+  "model_organization": "Corin AI",
+  "submitting_organization": "Corin AI",
+  "submission_date": "2026-12-31",
+  "submission_type": "custom",
+  "modality": "text",
+  "contact_info": {
+    "email": "hello@corin.ai",
+    "name": "Corin Engineering",
+    "github": "0xamlab"
+  },
+  "results": {
+    "banking_knowledge": {
+      "pass_1": 26.03092783505155,
+      "pass_2": 17.182130584192436,
+      "pass_3": 12.886597938144329,
+      "pass_4": 10.309278350515463,
+      "retrieval_config": "bm25"
+    }
+  },
+  "is_new": true,
+  "trajectories_available": true,
+  "trajectory_files": {
+    "banking_knowledge": "banking_knowledge_results.json"
+  },
+  "references": [
+    {
+      "title": "Adapter source",
+      "url": "https://github.com/0xamlab/corin-benchmark-evidence/releases/download/v2026.12.31/corin_tau2_adapter.py",
+      "type": "github"
+    },
+    {
+      "title": "Exact commands and settings",
+      "url": "https://github.com/0xamlab/corin-benchmark-evidence/releases/download/v2026.12.31/REPRODUCE.md",
+      "type": "documentation"
+    },
+    {
+      "title": "Packages, trajectories, and checksums",
+      "url": "https://github.com/0xamlab/corin-benchmark-evidence/releases/tag/v2026.12.31",
+      "type": "github"
+    },
+    {
+      "title": "Runner source",
+      "url": "https://github.com/0xamlab/corin-benchmark-evidence/releases/download/v2026.12.31/run_corin_tau2.py",
+      "type": "github"
+    }
+  ],
+  "methodology": {
+    "evaluation_date": "2026-12-31",
+    "tau2_bench_version": "1.0.1 (fc0055dc4e0a316c3f83133267fbd6faaa770992)",
+    "user_simulator": "gemini/gemini-3-flash-preview",
+    "notes": "Custom corin_agent using gemini-3.1-pro-preview at temperature 0.0 through Google's OpenAI-compatible endpoint; this is a single-model HTTP adapter, not a multi-model router. Four trials on every one of the 97 canonical top-level v1.0.1 banking_knowledge/tasks.json tasks at seed 300, commit fc0055dc4e0a316c3f83133267fbd6faaa770992. Retrieval is bm25 only, not alltools. The 82 tasks identical under both v1.0.1 task sources were retained; 13 differing tasks and two provider-timeout tasks were rerun with a 300-second HTTP timeout. No trajectory or reward was edited. User simulator gemini/gemini-3-flash-preview at temperature 0.0. Canonical task_102 is DB-only; its individual-file NL assertion was not used. Exact commands, source, reconciliation hashes, and trajectories are linked. The submitter used no tau-bench tasks, rewards, or evaluation data for training or tuning; Gemini models were used off the shelf and provider pretraining data is unknown to the submitter.",
+    "verification": {
+      "modified_prompts": true,
+      "omitted_questions": false,
+      "details": "A fixed agent instruction is prepended to the unmodified domain policy. The adapter maintains typed history, preserves Gemini thought-signature transport metadata, and enforces content/tool-call XOR. The final results contain all 97 maintainer-linked top-level v1.0.1 tasks four times; no task was omitted. Thirteen default individual task files differ from that canonical file, so those tasks plus two provider-timeout tasks were rerun and merged by complete trajectory sets. Banking task_102 is explicitly DB-only with no NL assertions. Retrieval is bm25; the optional NL judge override is not used for task_102 rewards. No tau-bench training or tuning was performed by the submitter."
+    }
+  }
+}
