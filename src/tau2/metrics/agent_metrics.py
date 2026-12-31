@@ -331,6 +331,9 @@ def compute_metrics(results: Results) -> AgentMetrics:
             TerminationReason.TOO_MANY_ERRORS,
             TerminationReason.AGENT_ERROR,
             TerminationReason.USER_ERROR,
+            TerminationReason.TIMEOUT,
+            TerminationReason.CONTEXT_WINDOW_EXCEEDED,
+            TerminationReason.UNEXPECTED_ERROR,
         ):
             termination_error += 1
 
