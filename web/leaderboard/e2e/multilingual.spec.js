@@ -148,7 +148,8 @@ test('package-driven explorer, breakdowns, language map and homepage', async ({ 
   assert.equal(await page.locator('.mv-cube-point').count(), 2)
   // Banking is scored on task completion only: its other columns are hidden.
   await expect(page.locator('.mv-scores > .metrics-table-container > table > thead th')).toHaveCount(5)
-  await expect(rowA.locator('td[data-metric]')).toHaveCount(1)
+  // None of the fixtures has a Banking submission.
+  await expect(rows).toHaveCount(0)
   await page.locator('.mv-domain-toggle').getByRole('button', { name: /Overall/ }).click()
   await expect(page.locator('.mv-scores > .metrics-table-container > table > thead th')).toHaveCount(7)
   await page.getByRole('button', { name: 'Generation quality ↑' }).click()
