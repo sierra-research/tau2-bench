@@ -155,6 +155,7 @@ def run_auto_review(
     global_guidelines_override: Optional[str] = None,
     language_context: Optional[LanguageTaskInfo] = None,
     user_has_tools: bool = False,
+    domain: Optional[str] = None,
 ) -> None:
     """Run LLM conversation review on a simulation and attach results.
 
@@ -174,6 +175,7 @@ def run_auto_review(
         language_context: Exact language persona recorded for a pack-voiced call;
             None for domain-owned callers, which pass their guidelines instead.
         user_has_tools: Whether this constructed caller actually received user tools.
+        domain: Domain name, passed on to the reviewer.
     """
     from tau2.evaluator.reviewer import ReviewMode, review_simulation
 
@@ -207,6 +209,7 @@ def run_auto_review(
         policy=policy,
         interruption_enabled=is_audio_native,
         review_model=review_model,
+        domain=domain,
     )
 
     if review_mode == "full":
@@ -493,6 +496,7 @@ def run_single_task(
                 user_persona_config=review_persona,
                 user_voice_settings=user_voice_settings,
                 policy=orchestrator.environment.get_policy(),
+                domain=config.domain,
                 is_audio_native=is_voice,
                 global_guidelines_override=review_guidelines,
                 language_context=review_context,

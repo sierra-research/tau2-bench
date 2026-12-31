@@ -48,6 +48,7 @@ from tau2.data_model.tasks import Task
 from tau2.evaluator.auth_classifier import (
     AuthenticationClassifier,
     FullDuplexAuthenticationClassifier,
+    classify_retail_authentication,
 )
 from tau2.evaluator.hallucination_reviewer import FullDuplexHallucinationReviewer
 from tau2.evaluator.review_llm_judge import (
@@ -80,6 +81,7 @@ def review_simulation(
     policy: Optional[str] = None,
     interruption_enabled: bool = False,
     review_model: str = DEFAULT_LLM_EVAL_USER_SIMULATOR,
+    domain: Optional[str] = None,
 ) -> tuple[Union[Review, UserOnlyReview], Optional[AuthenticationClassification]]:
     """
     Review a single simulation for conversation errors.
@@ -92,6 +94,7 @@ def review_simulation(
         policy: The policy the agent must follow (required for FULL mode).
         interruption_enabled: Whether interruption was enabled (for full-duplex).
         review_model: LLM model to use for review and auth classification.
+        domain: Domain name. Retail authentication is read from the tool calls.
 
     Returns:
         Tuple of (review_result, auth_classification).
@@ -113,10 +116,6 @@ def review_simulation(
                 interruption_enabled=interruption_enabled,
                 review_model=review_model,
             )
-            auth_classification = FullDuplexAuthenticationClassifier.classify(
-                ticks=simulation.ticks,
-                model=review_model,
-            )
         else:
             review = ConversationReviewer.review(
                 user_info=user_info,
@@ -125,6 +124,14 @@ def review_simulation(
                 policy=policy,
                 review_model=review_model,
             )
+        if domain == "retail":
+            auth_classification = classify_retail_authentication(simulation)
+        elif is_full_duplex:
+            auth_classification = FullDuplexAuthenticationClassifier.classify(
+                ticks=simulation.ticks,
+                model=review_model,
+            )
+        else:
             auth_classification = AuthenticationClassifier.classify(
                 messages=simulation.messages,
                 model=review_model,

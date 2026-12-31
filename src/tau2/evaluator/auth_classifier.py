@@ -16,8 +16,16 @@ from rich.console import Console
 from rich.panel import Panel
 
 from tau2.config import DEFAULT_LLM_EVAL_USER_SIMULATOR
-from tau2.data_model.message import SystemMessage, Tick, UserMessage
-from tau2.data_model.simulation import AuthenticationClassification
+from tau2.data_model.message import (
+    Message,
+    MultiToolMessage,
+    SystemMessage,
+    Tick,
+    ToolCall,
+    ToolMessage,
+    UserMessage,
+)
+from tau2.data_model.simulation import AuthenticationClassification, SimulationRun
 from tau2.utils.display import MarkdownDisplay
 from tau2.utils.llm_utils import generate
 
@@ -196,6 +204,69 @@ class FullDuplexAuthenticationClassifier:
             reasoning=reasoning,
             cost=assistant_message.cost,
         )
+
+
+# =============================================================================
+# Retail: the policy names the only accepted look-ups, so no LLM is needed
+# =============================================================================
+
+RETAIL_IDENTITY_TOOLS = ("find_user_id_by_email", "find_user_id_by_name_zip")
+
+
+def _tool_steps(simulation: SimulationRun) -> list[ToolCall | ToolMessage]:
+    """The agent's tool calls and their results, in order."""
+    steps: list[ToolCall | ToolMessage] = []
+    if simulation.ticks:
+        for tick in simulation.ticks:
+            steps += tick.agent_tool_calls
+            steps += tick.agent_tool_results
+        return steps
+    message: Message
+    for message in simulation.messages or []:
+        if isinstance(message, MultiToolMessage):
+            steps += message.tool_messages
+        elif isinstance(message, ToolMessage):
+            steps.append(message)
+        else:
+            steps += getattr(message, "tool_calls", None) or []
+    return [step for step in steps if step.requestor == "assistant"]
+
+
+def classify_retail_authentication(
+    simulation: SimulationRun,
+) -> AuthenticationClassification:
+    """
+    Classify authentication in a retail conversation from the agent's tool calls.
+
+    The retail policy requires finding the user id by email, or by name + zip code,
+    even when the user already provides the user id. A username or order number is
+    therefore not proof of identity, whatever the agent managed to open with it.
+    The policy requires this in every conversation, so "not_needed" is never used.
+    """
+
+    def result(status, reasoning):
+        return AuthenticationClassification(
+            status=status, reasoning=reasoning, cost=0.0
+        )
+
+    calls: dict[str, ToolCall] = {}
+    for step in _tool_steps(simulation):
+        if isinstance(step, ToolCall):
+            calls[step.id] = step
+            continue
+        call = calls.get(step.id)
+        if call is None:
+            continue
+        if call.name in RETAIL_IDENTITY_TOOLS:
+            if not step.error:
+                return result("succeeded", f"{call.name} found the user.")
+        elif not step.error and {"user_id", "order_id"} & call.arguments.keys():
+            return result(
+                "failed",
+                f"{call.name} was used on customer data before any look-up by "
+                "email or name + zip code had worked.",
+            )
+    return result("failed", "No look-up by email or name + zip code worked.")
 
 
 # =============================================================================
