@@ -4,6 +4,7 @@ round-trip compatibility, streaming APIs, and checkpoint operations."""
 import json
 import multiprocessing
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -242,6 +243,38 @@ class TestCrossFormat:
         loaded.save(json_path, format="json")
         reloaded = Results.load(json_path)
         assert len(reloaded.simulations) == 2
+
+
+def test_to_df_reuses_task_metrics_across_trials():
+    first = _make_task("first")
+    first.evaluation_criteria.nl_assertions = ["Confirm the booking"]
+    results = Results(
+        info=_make_info(),
+        tasks=[first, _make_task("second"), _make_task("unused"), _make_task("first")],
+        simulations=[
+            _make_sim("second"),
+            _make_sim("first"),
+            _make_sim("second", trial=1),
+            _make_sim("first", trial=1),
+        ],
+    )
+
+    with patch.object(Results, "_task_metrics", wraps=Results._task_metrics) as metrics:
+        frame = results.to_df()
+
+    assert frame["task_id"].tolist() == ["second", "first", "second", "first"]
+    assert frame["trial"].tolist() == [0, 0, 1, 1]
+    assert frame["task_num_nl_assertions"].tolist() == [0, 1, 0, 1]
+    assert metrics.call_count == 2
+
+    first.evaluation_criteria.nl_assertions = []
+    assert results.to_df()["task_num_nl_assertions"].tolist() == [0, 0, 0, 0]
+
+
+def test_to_df_unknown_task(sample_results):
+    sample_results.simulations.append(_make_sim("unknown"))
+    with pytest.raises(StopIteration):
+        sample_results.to_df()
 
 
 # ---- Streaming APIs ----
