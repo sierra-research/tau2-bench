@@ -1158,13 +1158,15 @@ class ConsoleDisplay:
 
             # First critical source
             first_crit_parts = []
-            for src in ["agent", "user", "none"]:
+            for src in ["agent", "user", "ambiguous", "none"]:
                 count = metrics.sims_by_first_critical_source.get(src, 0)
                 if count > 0:
                     if src == "agent":
                         first_crit_parts.append(f"[red]{count} agent[/]")
                     elif src == "user":
                         first_crit_parts.append(f"[blue]{count} user[/]")
+                    elif src == "ambiguous":
+                        first_crit_parts.append(f"[yellow]{count} ambiguous[/]")
                     else:
                         first_crit_parts.append(f"[green]{count} none[/]")
             if first_crit_parts:
