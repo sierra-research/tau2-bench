@@ -12,7 +12,7 @@ Transcript: text is revealed through ``PacedUtteranceTranscript`` (see
 """
 
 import asyncio
-from typing import Any, List, Optional
+from typing import Any, List, Optional, Tuple
 
 from loguru import logger
 
@@ -86,6 +86,8 @@ class DiscreteTimeSmallestAdapter(HydraEventProcessing, DiscreteTimeAdapter):
             input_sample_rate=DEFAULT_SMALLEST_INPUT_SAMPLE_RATE
         )
         self._output_converter: Optional[StreamingTelephonyConverter] = None
+        # Audio of a reply that started in a cut tick and did not fit into it.
+        self._next_reply_audio: List[Tuple[bytes, str]] = []
         self._responses = HydraResponses(
             self._utterance_transcripts,
             self.transcript_reveal_cps,
@@ -159,6 +161,10 @@ class DiscreteTimeSmallestAdapter(HydraEventProcessing, DiscreteTimeAdapter):
         self._output_converter = None
         logger.info("DiscreteTimeSmallestAdapter disconnected")
 
+    def clear_buffers(self) -> None:
+        super().clear_buffers()
+        self._next_reply_audio.clear()
+
     async def _async_disconnect(self) -> None:
         if self._owns_provider and self._provider is not None:
             await self._provider.disconnect()
@@ -211,6 +217,8 @@ class DiscreteTimeSmallestAdapter(HydraEventProcessing, DiscreteTimeAdapter):
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+        result.agent_audio_chunks.extend(self._next_reply_audio)
+        self._next_reply_audio.clear()
         for event in events:
             self._process_event(result, event)
         # Spoken tails of replies with no audio in this tick (see pacing.py).

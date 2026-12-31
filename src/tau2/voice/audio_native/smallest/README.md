@@ -53,7 +53,8 @@ Hydra decides barge-ins itself. `input_audio_buffer.speech_started` marks the
 first sound of a caller turn and cuts nothing: Hydra may keep talking. When it
 commits a barge-in it sends `response.barge_in`; the adapter then cuts the
 queued agent audio, as the other adapters do on speech onset, and skips the
-rest of the reply that is still streaming.
+rest of the reply that is still streaming. A reply that starts after the cut is
+played in full, also when it starts within the same tick.
 
 The adapter records no usage or cost for the agent.
 
