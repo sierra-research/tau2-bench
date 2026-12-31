@@ -19,6 +19,7 @@ from tau2.data_model.message import (
 )
 from tau2.data_model.transcript import LinearizationStrategy, ParticipantTick
 from tau2.utils.transcript.linearization import (
+    apply_transcript_revisions,
     collect_containment_segments,
     expand_env_chunks,
     has_meaningful_content,
@@ -323,6 +324,7 @@ class StreamingState(BaseModel, Generic[InputMessageType, OutputMessageType]):
         be added to this buffer — they are passed via the tool_results parameter
         of get_next_chunk and recorded as env_chunk in the tick history.
         """
+        apply_transcript_revisions(self.ticks, incoming_chunk, "other_chunk")
         self.input_turn_taking_buffer.append(incoming_chunk)
 
 

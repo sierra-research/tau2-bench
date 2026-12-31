@@ -74,6 +74,9 @@ class OpenAIVADConfig(BaseModel):
             (SERVER_VAD only). Default: 500.
         eagerness: How eagerly to end turns for SEMANTIC_VAD mode.
             One of "low", "medium", "high". Default: "medium".
+        interrupt_response: Automatically interrupt playback on speech start.
+            Defaults to True. Set to False to keep VAD events without cutting
+            off the current response.
     """
 
     mode: OpenAIVADMode = OpenAIVADMode.SERVER_VAD
@@ -81,6 +84,7 @@ class OpenAIVADConfig(BaseModel):
     prefix_padding_ms: int = 300
     silence_duration_ms: int = 500
     eagerness: str = "medium"  # For semantic_vad mode
+    interrupt_response: bool = True
 
 
 class OpenAIRealtimeProvider:
@@ -247,20 +251,25 @@ class OpenAIRealtimeProvider:
         """
         if vad_config.mode == OpenAIVADMode.MANUAL:
             return None
-        elif vad_config.mode == OpenAIVADMode.SERVER_VAD:
-            return {
+        if vad_config.mode == OpenAIVADMode.SERVER_VAD:
+            config = {
                 "type": "server_vad",
                 "threshold": vad_config.threshold,
                 "prefix_padding_ms": vad_config.prefix_padding_ms,
                 "silence_duration_ms": vad_config.silence_duration_ms,
             }
         elif vad_config.mode == OpenAIVADMode.SEMANTIC_VAD:
-            return {
+            config = {
                 "type": "semantic_vad",
                 "eagerness": vad_config.eagerness,
             }
         else:
             raise ValueError(f"Unknown VAD mode: {vad_config.mode}")
+
+        # Preserve the default wire format for compatible endpoints.
+        if "interrupt_response" in vad_config.model_fields_set:
+            config["interrupt_response"] = vad_config.interrupt_response
+        return config
 
     def _format_tools_for_api(self, tools: List[Tool]) -> List[Dict]:
         """Format tools for the OpenAI Realtime API.
