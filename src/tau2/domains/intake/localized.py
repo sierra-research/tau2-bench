@@ -20,6 +20,7 @@ from tau2.utils.pydantic_utils import BaseModelNoExtra
 
 LOCALIZED_STIMULUS_VERSION = "intake-selected-stimuli-v1"
 NATIVE_SCORING_VERSION = "intake-native-decimal-digits-v2"
+KOREAN_SCORING_VERSION = "intake-native-ko-seoul-landlines-v3"
 
 
 class SelectedPronunciation(BaseModelNoExtra):

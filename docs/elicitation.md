@@ -138,6 +138,9 @@ identifies the stimulus distribution, including calls without a sampled complica
 `Info.elicitation_spell_detection_version` records the detector used for
 agent-directed caller-effort events.
 Resume rejects changed benchmark conditions even with `--auto-resume`.
+Korean runs using `intake-native-ko-seoul-landlines-v3` accept both `02` and
+`+82 2` for Seoul landlines with seven or eight subscriber digits. Start a
+new Korean run when switching from the previous scoring version.
 Each simulation's
 `complication` records the exact sampled stimulus, parameters, catalog
 version, and pronunciation substitution when present. Interpret scores with
