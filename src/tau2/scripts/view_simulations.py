@@ -12,6 +12,7 @@ from rich.table import Table
 from rich.text import Text
 
 from tau2.data_model.simulation import (
+    CRITICAL_USER_SEVERITIES,
     ErrorSource,
     ErrorType,
     Results,
@@ -237,8 +238,8 @@ def display_simulation_list(
                 for tag in e.error_tags:
                     existing = tag_severity.get(tag)
                     if is_user:
-                        # For user errors: critical_helped/critical_hindered > minor > None
-                        if severity in ("critical_helped", "critical_hindered"):
+                        # For user errors: critical user error > minor > None
+                        if severity in CRITICAL_USER_SEVERITIES:
                             tag_severity[tag] = "critical"
                         elif existing != "critical":
                             tag_severity[tag] = severity or "minor"
@@ -285,8 +286,7 @@ def display_simulation_list(
             # User errors with severity coloring
             if user_errors:
                 has_critical = any(
-                    e.severity in ("critical_helped", "critical_hindered")
-                    for e in user_errors
+                    e.severity in CRITICAL_USER_SEVERITIES for e in user_errors
                 )
                 if has_critical:
                     user_err_str = f"[red]{len(user_errors)}![/]"
@@ -300,8 +300,7 @@ def display_simulation_list(
             user_errors = sim.user_only_review.errors
             if user_errors:
                 has_critical = any(
-                    e.severity in ("critical_helped", "critical_hindered")
-                    for e in user_errors
+                    e.severity in CRITICAL_USER_SEVERITIES for e in user_errors
                 )
                 if has_critical:
                     user_err_str = f"[red]{len(user_errors)}![/]"

@@ -3,7 +3,12 @@ from typing import Literal
 
 from tau2.config import DEFAULT_LLM_EVAL_USER_SIMULATOR
 from tau2.data_model.message import SystemMessage, Tick, UserMessage
-from tau2.data_model.simulation import Review, ReviewError, UserInfo
+from tau2.data_model.simulation import (
+    CRITICAL_USER_SEVERITIES,
+    Review,
+    ReviewError,
+    UserInfo,
+)
 from tau2.data_model.tasks import Task
 from tau2.utils.display import MarkdownDisplay
 from tau2.utils.llm_utils import extract_json_from_llm_response, generate
@@ -365,7 +370,7 @@ def _parse_review_response(
         severity = None
         severity_str = error_data.get("severity")
         if source == "user":
-            if severity_str in ("minor", "critical_helped", "critical_hindered"):
+            if severity_str == "minor" or severity_str in CRITICAL_USER_SEVERITIES:
                 severity = severity_str
         elif source == "agent":
             if severity_str in ("minor", "critical"):
@@ -394,8 +399,7 @@ def _parse_review_response(
     agent_error = any(e.source == "agent" for e in errors)
     user_error = any(e.source == "user" for e in errors)
     critical_user_error = any(
-        e.source == "user" and e.severity in ("critical_helped", "critical_hindered")
-        for e in errors
+        e.source == "user" and e.severity in CRITICAL_USER_SEVERITIES for e in errors
     )
     has_errors = len(errors) > 0
 
