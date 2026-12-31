@@ -17,6 +17,7 @@ from tau2.data_model.message import (
     ParticipantMessageBase,
     Tick,
     UserMessage,
+    join_chunk_text,
 )
 from tau2.data_model.transcript import (
     AgentTurn,
@@ -240,7 +241,7 @@ def extract_spoken_turns(sim: SimulationRun) -> list[SpokenTurn]:
             ),
         )
         for g in sorted(groups, key=lambda g: g.start_index)
-        if (text := "".join(chunk.content for chunk in g.chunks).strip())
+        if (text := join_chunk_text(g.chunks, raw_speech=True)[0].strip())
     ]
 
 
