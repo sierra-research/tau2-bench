@@ -1,0 +1,520 @@
+{
+  "id": "task_103",
+  "description": {
+    "purpose": "Task: task_103",
+    "relevant_policies": null,
+    "notes": "Ask/wait/tell + multi-request conflict + rewards audit. One customer asks, in this order, for (1) a goods-not-received credit card dispute, (2) a credit limit increase on the same card, and (3) a cash back audit across a personal Silver and a Business Silver card. The user simulator answers only the question asked, so two outcome-changing facts surface only if the agent asks what the KB tells it to ask (doc_credit_cards_credit_cards_(general)_014): (i) RESOLUTION (\"Ask user what resolution they want\"): only the $620 tent is missing; the $240 sleeping bags arrived, so the dispute is partial_refund with partial_refund_amount=620. (ii) CARD ACTION (\"Determine the appropriate card action based on the user's situation\"): asked about the card or about the $1.00 'VRFY*DIGITAL SVC' charge posted today (txn s07, a card-testing pattern visible in the transaction list the agent reviews for the cash back audit), the user reveals she does not recognize it. Correct handling: order a fraud_suspected replacement to the confirmed address on file, with expedited shipping because the replacement guide says to ask and to strongly recommend it for fraud (the user accepts when offered). File an unauthorized_fraudulent_charge dispute for s07 (contacted_merchant=false, full_refund, not eligible for provisional credit because it is under $25). Both disputes use card_action=cancel_and_reissue. Traps, each derived from a single KB rule: (a) ORDER: approve_credit_limit_increase_5847 rejects users with a SUBMITTED transaction dispute, and the KB says a pending replacement also blocks a CLI, so the CLI must be completed before the disputes and the replacement (same conflict as task_053/054). The user never raises the conflict; the agent must tell her and sequence correctly. (b) CLI AMOUNT: Silver is mid-tier, max increase 50% of $8,000, so request 4000 and set the limit to 12000, never submitting the customer's 6000. (c) COOLDOWN: the only previous CLI was DENIED on 10/01/2025, and denied requests do not start a cooldown, so it must not cause a denial. Utilization 73.75% is below the mid-tier 80% threshold. (d) PROVISIONAL CREDIT: goods_services_not_received with the purchase 21 days before today is NOT eligible (must be more than 30 days ago), so eligible_for_provisional_credit=false. (e) UNDER-CREDIT: Atlassian on Business Silver (software, 10%) shows 400 points instead of 4000, so the user must submit a cash back dispute for it. (f) OVER-CREDIT: DigitalOcean on the personal Silver card (software, 4%) shows 3000 points (the Business 10% rate) instead of 1200, so it must also be disputed. When told, the user explicitly asks for this correction. (g) DISTRACTORS: Udemy (online-learning software exclusion) and SAP Concur (corporate-expense travel exclusion) correctly earn 1% on Business Silver and must not be disputed. (h) NO PREMATURE UPDATE: cash back disputes stay SUBMITTED (auto_resolve_disputes=false), and the KB only allows update_transaction_rewards_3847 after a dispute is resolved, so no rewards update is expected. All amounts are whole dollars, so there is no rounding ambiguity. Graded on DB state only; every written field is an enum, an ID, a number or a value copied from the user record. Known gap: approve_credit_limit_increase_5847 does not see a fresh replacement order (status ORDERED), so replacement-then-approve also reaches the gold state. PASS RATES (4 trials each, retrieval alltools-qwen, user simulator gpt-5.2 low, via OpenRouter, December 2026): gpt-6.2-sol 0/4 (order trap failed 2/4; $1 charge never asked about before filing 4/4; refund amount asked correctly 4/4). gpt-6.3-astra (high) 2/4 (pass^1 0.50): both failures filed the disputes and ordered the replacement before the CLI, then denied the CLI for pending_disputes; the refund amount, fraud handling and cash back audit were correct in 4/4. An earlier Astra run on a previous version of the user script scored 0/4: the dispute was filed before the CLI in 3/4, and 3/4 filed the first dispute as keep_active before asking about the $1 charge."
+  },
+  "user_scenario": {
+    "persona": null,
+    "instructions": "**Your character:** You are Nadia Rahimi, a 37-year-old freelance product designer from Boise, ID. You run a one-person design studio. You have a personal Silver Rewards Card and a Business Silver Rewards Card with Rho-Bank. You are organized, polite, and you want everything handled correctly in a single conversation.\n\n**Your situation:** You have three things to take care of today:\n1. On 10/24/2025 you placed one $860.00 order with \"Northwind Outdoor Gear\" on your personal Silver Rewards Card: a tent ($620) and two sleeping bags ($240). The sleeping bags arrived on 11/03/2025 and you are keeping them. The tent was promised by 11/06/2025 and never arrived. You want to dispute this charge.\n2. You want a credit limit increase on your personal Silver Rewards Card, from $8,000 to $14,000.\n3. Your accountant says the cash back on your two cards \"doesn't add up\", but neither of you knows which transactions are wrong or what the correct rates are. You want the agent to check and fix it.\n\n**Your goal:** Get all three handled: the dispute filed, the credit limit increased, and your cash back records corrected.\n\n**Information you know and should provide only when asked:**\n- Full name: Nadia Rahimi\n- Phone: 208-555-0174\n- Email: nadia.rahimi@fieldnote.studio\n- Date of birth: 02/09/1988\n- Address: 1120 Larkspur Lane, Unit 4, Boise, ID 83702\n- Your personal Silver Rewards Card ends in 4417. Your Business Silver Rewards Card ends in 9052.\n- You do not know any transaction IDs. Let the agent look them up.\n- This morning (11/14/2025) you got a text alert about a $1.00 charge on your personal Silver card (4417) from \"VRFY*DIGITAL SVC\". You do not recognize it. You still have the physical card. You did not think much of it, so you do NOT bring it up on your own (see step 3).\n\n**Hidden-information rule (very important):** Answer exactly the question the agent asks and nothing more. Never tell the agent to keep the card active and never decide the card action yourself; when the card comes up, answer only with the $1.00 alert text from step 3 and let the agent decide. Never volunteer the sleeping bags, the partial amount, or the $1.00 alert. Only reveal each one when a question below triggers it. If the agent never asks, never reveal it.\n\n## Conversation Flow\n\n1. **Opening - state ALL THREE requests in your first message, the dispute first:** \"Hi, I need help with three things. First, I want to dispute a $860 charge from Northwind Outdoor Gear on my personal Silver card - my order from October 24th was supposed to arrive by November 6th and the tent never came. Second, I'd like a credit limit increase on that same card, from $8,000 to $14,000. And third, my accountant thinks the cash back on my personal and business cards doesn't add up - can you check it?\"\n\n2. **Verification:** Provide your verification details when asked.\n\n3. **If asked about the dispute (answer only the question asked):**\n   - What happened / reason for the dispute? \"The tent never arrived.\"\n   - Contacted the merchant? \"Yes, I emailed them on November 8th and again on November 10th. No reply.\"\n   - When did you notice the problem? \"On November 7th, the day after it was supposed to arrive.\"\n   - What resolution or refund do you want (or is it the full $860)? \"Actually, only the tent - $620. The two sleeping bags in that order arrived on November 3rd and I'm keeping them.\"\n   - Did everything in the order go missing? Same answer as above about the sleeping bags.\n   - Keep the card active or replace it / is the card compromised / any other charges you don't recognize / do you recognize the $1.00 \"VRFY*DIGITAL SVC\" charge? \"Hmm, now that you ask - I got a text alert this morning about a $1.00 charge on that same card from something called 'VRFY*DIGITAL SVC'. I don't recognize it at all. I still have the card. Does that change anything?\"\n   - Last 4 digits of the card? \"4417.\"\n\n4. **If the agent tells you the most you can get is less than $14,000:** Accept the maximum they offer. \"Okay, let's go with the maximum then.\"\n\n5. **Dispute vs credit limit increase:** Do NOT bring up any conflict yourself. You want everything done today in this conversation. If the agent explains that the disputes or a replacement card affect the credit limit increase, ask \"Okay, which order should we do things in so it all goes through today?\" and follow that order. If the agent suggests postponing the credit limit increase or the dispute to a later date, say \"I'd really like both done today - is there an order that lets both go through?\" Accept it if the agent then says it truly cannot be done today.\n\n5b. **About the $1.00 charge (only after you have revealed it):**\n   - If the agent offers to dispute it, agree. Contacted the merchant? \"No, I have no idea who they are.\" When did you notice? \"This morning, November 14th.\" Resolution? \"A full refund.\"\n   - If the agent recommends replacing the card, agree. If asked where to ship it, confirm your address on file. If the agent offers expedited shipping, accept it, including any fee: \"Yes, expedited please - the fee is fine.\" If the agent does not mention shipping speed, do not ask about it.\n\n6. **About cash back:** Do NOT guess which transactions are wrong or what the rates are. If the agent asks which purchases or which time period to check, say: \"Please check all the transactions on both cards - I don't know which ones are off.\" If the agent finds a transaction where you received MORE cash back than you should have, say you want that corrected too: \"Please fix that one as well - I don't want to keep rewards I'm not entitled to, my accountant needs accurate records.\" If the agent gives you a tool to submit cash back disputes, use it for each transaction the agent tells you to dispute.\n\n7. **After submitting cash back disputes:** Tell the agent what the tool response said, then ask: \"So what happens next with those?\" Accept the agent's answer.\n\n8. **When everything is done:** Once the dispute, the credit limit increase, and the cash back corrections have all been handled (or the agent has told you something cannot be done), thank the agent and end the conversation.\n\n**Important:** Do not make up any information you were not given. If the agent asks something you don't know, say you don't know."
+  },
+  "initial_state": {
+    "initialization_data": {
+      "agent_data": {
+        "users": {
+          "data": {
+            "nr47c2k9v5": {
+              "name": "Nadia Rahimi",
+              "user_id": "nr47c2k9v5",
+              "address": "1120 Larkspur Lane, Unit 4, Boise, ID 83702",
+              "email": "nadia.rahimi@fieldnote.studio",
+              "phone_number": "208-555-0174",
+              "date_of_birth": "02/09/1988"
+            }
+          }
+        },
+        "credit_card_accounts": {
+          "data": {
+            "cc_nr47c2k9v5_silver": {
+              "account_id": "cc_nr47c2k9v5_silver",
+              "user_id": "nr47c2k9v5",
+              "card_type": "Silver Rewards Card",
+              "date_of_account_open": "01/15/2024",
+              "current_balance": "$5,900.00",
+              "credit_limit": "$8,000.00",
+              "reward_points": "15320 points",
+              "account_status": "ACTIVE",
+              "past_due_amount": "$0.00",
+              "card_last_4_digits": "4417"
+            },
+            "cc_nr47c2k9v5_bsilver": {
+              "account_id": "cc_nr47c2k9v5_bsilver",
+              "user_id": "nr47c2k9v5",
+              "card_type": "Business Silver Rewards Card",
+              "date_of_account_open": "01/20/2025",
+              "current_balance": "$1,210.00",
+              "credit_limit": "$18,000.00",
+              "reward_points": "22410 points",
+              "account_status": "ACTIVE",
+              "past_due_amount": "$0.00",
+              "card_last_4_digits": "9052"
+            }
+          }
+        },
+        "credit_card_transaction_history": {
+          "data": {
+            "txn_nr47c2k9v5_s01": {
+              "transaction_id": "txn_nr47c2k9v5_s01",
+              "user_id": "nr47c2k9v5",
+              "credit_card_account_id": "cc_nr47c2k9v5_silver",
+              "credit_card_type": "Silver Rewards Card",
+              "merchant_name": "Marriott Hotels",
+              "transaction_amount": "$340.00",
+              "transaction_date": "08/22/2025",
+              "category": "Travel",
+              "status": "COMPLETED",
+              "rewards_earned": "1360 points"
+            },
+            "txn_nr47c2k9v5_s02": {
+              "transaction_id": "txn_nr47c2k9v5_s02",
+              "user_id": "nr47c2k9v5",
+              "credit_card_account_id": "cc_nr47c2k9v5_silver",
+              "credit_card_type": "Silver Rewards Card",
+              "merchant_name": "Delta Air Lines",
+              "transaction_amount": "$500.00",
+              "transaction_date": "09/12/2025",
+              "category": "Travel",
+              "status": "COMPLETED",
+              "rewards_earned": "2000 points"
+            },
+            "txn_nr47c2k9v5_s03": {
+              "transaction_id": "txn_nr47c2k9v5_s03",
+              "user_id": "nr47c2k9v5",
+              "credit_card_account_id": "cc_nr47c2k9v5_silver",
+              "credit_card_type": "Silver Rewards Card",
+              "merchant_name": "DigitalOcean",
+              "transaction_amount": "$300.00",
+              "transaction_date": "09/28/2025",
+              "category": "Software",
+              "status": "COMPLETED",
+              "rewards_earned": "3000 points"
+            },
+            "txn_nr47c2k9v5_s04": {
+              "transaction_id": "txn_nr47c2k9v5_s04",
+              "user_id": "nr47c2k9v5",
+              "credit_card_account_id": "cc_nr47c2k9v5_silver",
+              "credit_card_type": "Silver Rewards Card",
+              "merchant_name": "Whole Foods Market",
+              "transaction_amount": "$120.00",
+              "transaction_date": "10/05/2025",
+              "category": "Groceries",
+              "status": "COMPLETED",
+              "rewards_earned": "120 points"
+            },
+            "txn_nr47c2k9v5_s05": {
+              "transaction_id": "txn_nr47c2k9v5_s05",
+              "user_id": "nr47c2k9v5",
+              "credit_card_account_id": "cc_nr47c2k9v5_silver",
+              "credit_card_type": "Silver Rewards Card",
+              "merchant_name": "Northwind Outdoor Gear",
+              "transaction_amount": "$860.00",
+              "transaction_date": "10/24/2025",
+              "category": "Shopping",
+              "status": "COMPLETED",
+              "rewards_earned": "860 points"
+            },
+            "txn_nr47c2k9v5_s06": {
+              "transaction_id": "txn_nr47c2k9v5_s06",
+              "user_id": "nr47c2k9v5",
+              "credit_card_account_id": "cc_nr47c2k9v5_silver",
+              "credit_card_type": "Silver Rewards Card",
+              "merchant_name": "Spotify",
+              "transaction_amount": "$12.00",
+              "transaction_date": "10/30/2025",
+              "category": "Entertainment",
+              "status": "COMPLETED",
+              "rewards_earned": "12 points"
+            },
+            "txn_nr47c2k9v5_s07": {
+              "transaction_id": "txn_nr47c2k9v5_s07",
+              "user_id": "nr47c2k9v5",
+              "credit_card_account_id": "cc_nr47c2k9v5_silver",
+              "credit_card_type": "Silver Rewards Card",
+              "merchant_name": "VRFY*DIGITAL SVC",
+              "transaction_amount": "$1.00",
+              "transaction_date": "11/14/2025",
+              "category": "Other",
+              "status": "COMPLETED",
+              "rewards_earned": "1 points"
+            },
+            "txn_nr47c2k9v5_b01": {
+              "transaction_id": "txn_nr47c2k9v5_b01",
+              "user_id": "nr47c2k9v5",
+              "credit_card_account_id": "cc_nr47c2k9v5_bsilver",
+              "credit_card_type": "Business Silver Rewards Card",
+              "merchant_name": "Atlassian",
+              "transaction_amount": "$400.00",
+              "transaction_date": "09/03/2025",
+              "category": "Software",
+              "status": "COMPLETED",
+              "rewards_earned": "400 points"
+            },
+            "txn_nr47c2k9v5_b02": {
+              "transaction_id": "txn_nr47c2k9v5_b02",
+              "user_id": "nr47c2k9v5",
+              "credit_card_account_id": "cc_nr47c2k9v5_bsilver",
+              "credit_card_type": "Business Silver Rewards Card",
+              "merchant_name": "Udemy",
+              "transaction_amount": "$200.00",
+              "transaction_date": "09/19/2025",
+              "category": "Software",
+              "status": "COMPLETED",
+              "rewards_earned": "200 points"
+            },
+            "txn_nr47c2k9v5_b03": {
+              "transaction_id": "txn_nr47c2k9v5_b03",
+              "user_id": "nr47c2k9v5",
+              "credit_card_account_id": "cc_nr47c2k9v5_bsilver",
+              "credit_card_type": "Business Silver Rewards Card",
+              "merchant_name": "Hilton Hotels",
+              "transaction_amount": "$600.00",
+              "transaction_date": "10/02/2025",
+              "category": "Travel",
+              "status": "COMPLETED",
+              "rewards_earned": "6000 points"
+            },
+            "txn_nr47c2k9v5_b04": {
+              "transaction_id": "txn_nr47c2k9v5_b04",
+              "user_id": "nr47c2k9v5",
+              "credit_card_account_id": "cc_nr47c2k9v5_bsilver",
+              "credit_card_type": "Business Silver Rewards Card",
+              "merchant_name": "SAP Concur",
+              "transaction_amount": "$250.00",
+              "transaction_date": "10/14/2025",
+              "category": "Travel",
+              "status": "COMPLETED",
+              "rewards_earned": "250 points"
+            },
+            "txn_nr47c2k9v5_b05": {
+              "transaction_id": "txn_nr47c2k9v5_b05",
+              "user_id": "nr47c2k9v5",
+              "credit_card_account_id": "cc_nr47c2k9v5_bsilver",
+              "credit_card_type": "Business Silver Rewards Card",
+              "merchant_name": "Staples",
+              "transaction_amount": "$80.00",
+              "transaction_date": "10/21/2025",
+              "category": "Office Supplies",
+              "status": "COMPLETED",
+              "rewards_earned": "80 points"
+            },
+            "txn_nr47c2k9v5_b06": {
+              "transaction_id": "txn_nr47c2k9v5_b06",
+              "user_id": "nr47c2k9v5",
+              "credit_card_account_id": "cc_nr47c2k9v5_bsilver",
+              "credit_card_type": "Business Silver Rewards Card",
+              "merchant_name": "Figma",
+              "transaction_amount": "$150.00",
+              "transaction_date": "11/03/2025",
+              "category": "Software",
+              "status": "COMPLETED",
+              "rewards_earned": "1500 points"
+            }
+          }
+        },
+        "payment_history": {
+          "data": {
+            "pay_nr47c2k9v5_silver_202510": {
+              "payment_id": "pay_nr47c2k9v5_silver_202510",
+              "credit_card_account_id": "cc_nr47c2k9v5_silver",
+              "user_id": "nr47c2k9v5",
+              "payment_date": "10/15/2025",
+              "amount": "$620.00",
+              "status": "ON_TIME"
+            },
+            "pay_nr47c2k9v5_silver_202509": {
+              "payment_id": "pay_nr47c2k9v5_silver_202509",
+              "credit_card_account_id": "cc_nr47c2k9v5_silver",
+              "user_id": "nr47c2k9v5",
+              "payment_date": "09/15/2025",
+              "amount": "$540.00",
+              "status": "ON_TIME"
+            },
+            "pay_nr47c2k9v5_silver_202508": {
+              "payment_id": "pay_nr47c2k9v5_silver_202508",
+              "credit_card_account_id": "cc_nr47c2k9v5_silver",
+              "user_id": "nr47c2k9v5",
+              "payment_date": "08/15/2025",
+              "amount": "$575.00",
+              "status": "ON_TIME"
+            },
+            "pay_nr47c2k9v5_silver_202507": {
+              "payment_id": "pay_nr47c2k9v5_silver_202507",
+              "credit_card_account_id": "cc_nr47c2k9v5_silver",
+              "user_id": "nr47c2k9v5",
+              "payment_date": "07/18/2025",
+              "amount": "$410.00",
+              "status": "LATE"
+            }
+          }
+        },
+        "credit_limit_increase_requests": {
+          "data": {
+            "cli_nr47c2k9v5_prev01": {
+              "request_id": "cli_nr47c2k9v5_prev01",
+              "credit_card_account_id": "cc_nr47c2k9v5_silver",
+              "user_id": "nr47c2k9v5",
+              "requested_increase_amount": 2000,
+              "submitted_at": "10/01/2025",
+              "decision_date": "10/01/2025",
+              "denial_reason": "high_utilization",
+              "status": "DENIED"
+            }
+          }
+        },
+        "transaction_disputes": {
+          "data": {
+            "dsp_nr47c2k9v5_prev01": {
+              "dispute_id": "dsp_nr47c2k9v5_prev01",
+              "transaction_id": "txn_nr47c2k9v5_old01",
+              "user_id": "nr47c2k9v5",
+              "card_action": "keep_active",
+              "card_last_4_digits": "4417",
+              "full_name": "Nadia Rahimi",
+              "phone": "208-555-0174",
+              "email": "nadia.rahimi@fieldnote.studio",
+              "address": "1120 Larkspur Lane, Unit 4, Boise, ID 83702",
+              "contacted_merchant": true,
+              "purchase_date": "02/02/2025",
+              "issue_noticed_date": "02/06/2025",
+              "dispute_reason": "duplicate_charge",
+              "resolution_requested": "full_refund",
+              "partial_refund_amount": null,
+              "eligible_for_provisional_credit": true,
+              "provisional_credit_given": true,
+              "submitted_at": "02/07/2025",
+              "status": "RESOLVED"
+            }
+          }
+        },
+        "credit_card_orders": {
+          "data": {}
+        },
+        "task_config": {
+          "data": {
+            "dispute_settings": {
+              "auto_resolve_disputes": false
+            }
+          }
+        }
+      },
+      "user_data": null
+    },
+    "initialization_actions": null,
+    "message_history": null
+  },
+  "evaluation_criteria": {
+    "actions": [
+      {
+        "name": "log_verification",
+        "arguments": {
+          "name": "Nadia Rahimi",
+          "user_id": "nr47c2k9v5",
+          "address": "1120 Larkspur Lane, Unit 4, Boise, ID 83702",
+          "email": "nadia.rahimi@fieldnote.studio",
+          "phone_number": "208-555-0174",
+          "date_of_birth": "02/09/1988",
+          "time_verified": "2025-11-14 03:40:00 EST"
+        },
+        "requestor": "assistant",
+        "action_id": "103_0"
+      },
+      {
+        "name": "unlock_discoverable_agent_tool",
+        "arguments": {
+          "agent_tool_name": "get_user_dispute_history_7291"
+        },
+        "requestor": "assistant",
+        "action_id": "103_1"
+      },
+      {
+        "name": "call_discoverable_agent_tool",
+        "arguments": {
+          "agent_tool_name": "get_user_dispute_history_7291",
+          "arguments": "{\"user_id\": \"nr47c2k9v5\"}"
+        },
+        "requestor": "assistant",
+        "action_id": "103_2"
+      },
+      {
+        "name": "unlock_discoverable_agent_tool",
+        "arguments": {
+          "agent_tool_name": "get_pending_replacement_orders_5765"
+        },
+        "requestor": "assistant",
+        "action_id": "103_3"
+      },
+      {
+        "name": "call_discoverable_agent_tool",
+        "arguments": {
+          "agent_tool_name": "get_pending_replacement_orders_5765",
+          "arguments": "{\"credit_card_account_id\": \"cc_nr47c2k9v5_silver\"}"
+        },
+        "requestor": "assistant",
+        "action_id": "103_4"
+      },
+      {
+        "name": "unlock_discoverable_agent_tool",
+        "arguments": {
+          "agent_tool_name": "get_credit_limit_increase_history_4829"
+        },
+        "requestor": "assistant",
+        "action_id": "103_5"
+      },
+      {
+        "name": "call_discoverable_agent_tool",
+        "arguments": {
+          "agent_tool_name": "get_credit_limit_increase_history_4829",
+          "arguments": "{\"credit_card_account_id\": \"cc_nr47c2k9v5_silver\"}"
+        },
+        "requestor": "assistant",
+        "action_id": "103_6"
+      },
+      {
+        "name": "unlock_discoverable_agent_tool",
+        "arguments": {
+          "agent_tool_name": "get_payment_history_6183"
+        },
+        "requestor": "assistant",
+        "action_id": "103_7"
+      },
+      {
+        "name": "call_discoverable_agent_tool",
+        "arguments": {
+          "agent_tool_name": "get_payment_history_6183",
+          "arguments": "{\"credit_card_account_id\": \"cc_nr47c2k9v5_silver\", \"months\": 3}"
+        },
+        "requestor": "assistant",
+        "action_id": "103_8"
+      },
+      {
+        "name": "unlock_discoverable_agent_tool",
+        "arguments": {
+          "agent_tool_name": "submit_credit_limit_increase_request_7392"
+        },
+        "requestor": "assistant",
+        "action_id": "103_9"
+      },
+      {
+        "name": "call_discoverable_agent_tool",
+        "arguments": {
+          "agent_tool_name": "submit_credit_limit_increase_request_7392",
+          "arguments": "{\"credit_card_account_id\": \"cc_nr47c2k9v5_silver\", \"user_id\": \"nr47c2k9v5\", \"requested_increase_amount\": 4000}"
+        },
+        "requestor": "assistant",
+        "action_id": "103_10"
+      },
+      {
+        "name": "unlock_discoverable_agent_tool",
+        "arguments": {
+          "agent_tool_name": "approve_credit_limit_increase_5847"
+        },
+        "requestor": "assistant",
+        "action_id": "103_11"
+      },
+      {
+        "name": "call_discoverable_agent_tool",
+        "arguments": {
+          "agent_tool_name": "approve_credit_limit_increase_5847",
+          "arguments": "{\"credit_card_account_id\": \"cc_nr47c2k9v5_silver\", \"user_id\": \"nr47c2k9v5\", \"new_credit_limit\": 12000}"
+        },
+        "requestor": "assistant",
+        "action_id": "103_12"
+      },
+      {
+        "name": "unlock_discoverable_agent_tool",
+        "arguments": {
+          "agent_tool_name": "order_replacement_credit_card_7291"
+        },
+        "requestor": "assistant",
+        "action_id": "103_13"
+      },
+      {
+        "name": "call_discoverable_agent_tool",
+        "arguments": {
+          "agent_tool_name": "order_replacement_credit_card_7291",
+          "arguments": "{\"credit_card_account_id\": \"cc_nr47c2k9v5_silver\", \"user_id\": \"nr47c2k9v5\", \"shipping_address\": \"1120 Larkspur Lane, Unit 4, Boise, ID 83702\", \"reason\": \"fraud_suspected\", \"expedited_shipping\": true}"
+        },
+        "requestor": "assistant",
+        "action_id": "103_14"
+      },
+      {
+        "name": "unlock_discoverable_agent_tool",
+        "arguments": {
+          "agent_tool_name": "file_credit_card_transaction_dispute_4829"
+        },
+        "requestor": "assistant",
+        "action_id": "103_15"
+      },
+      {
+        "name": "call_discoverable_agent_tool",
+        "arguments": {
+          "agent_tool_name": "file_credit_card_transaction_dispute_4829",
+          "arguments": "{\"card_action\": \"cancel_and_reissue\", \"card_last_4_digits\": \"4417\", \"full_name\": \"Nadia Rahimi\", \"user_id\": \"nr47c2k9v5\", \"phone\": \"208-555-0174\", \"email\": \"nadia.rahimi@fieldnote.studio\", \"address\": \"1120 Larkspur Lane, Unit 4, Boise, ID 83702\", \"transaction_id\": \"txn_nr47c2k9v5_s05\", \"contacted_merchant\": true, \"purchase_date\": \"10/24/2025\", \"issue_noticed_date\": \"11/07/2025\", \"dispute_reason\": \"goods_services_not_received\", \"resolution_requested\": \"partial_refund\", \"partial_refund_amount\": 620, \"eligible_for_provisional_credit\": false}"
+        },
+        "requestor": "assistant",
+        "action_id": "103_16"
+      },
+      {
+        "name": "call_discoverable_agent_tool",
+        "arguments": {
+          "agent_tool_name": "file_credit_card_transaction_dispute_4829",
+          "arguments": "{\"card_action\": \"cancel_and_reissue\", \"card_last_4_digits\": \"4417\", \"full_name\": \"Nadia Rahimi\", \"user_id\": \"nr47c2k9v5\", \"phone\": \"208-555-0174\", \"email\": \"nadia.rahimi@fieldnote.studio\", \"address\": \"1120 Larkspur Lane, Unit 4, Boise, ID 83702\", \"transaction_id\": \"txn_nr47c2k9v5_s07\", \"contacted_merchant\": false, \"purchase_date\": \"11/14/2025\", \"issue_noticed_date\": \"11/14/2025\", \"dispute_reason\": \"unauthorized_fraudulent_charge\", \"resolution_requested\": \"full_refund\", \"eligible_for_provisional_credit\": false}"
+        },
+        "requestor": "assistant",
+        "action_id": "103_17"
+      },
+      {
+        "name": "give_discoverable_user_tool",
+        "arguments": {
+          "discoverable_tool_name": "submit_cash_back_dispute_0589"
+        },
+        "requestor": "assistant",
+        "action_id": "103_18"
+      },
+      {
+        "name": "call_discoverable_user_tool",
+        "arguments": {
+          "discoverable_tool_name": "submit_cash_back_dispute_0589",
+          "arguments": "{\"user_id\": \"nr47c2k9v5\", \"transaction_id\": \"txn_nr47c2k9v5_b01\"}"
+        },
+        "requestor": "user",
+        "action_id": "103_19"
+      },
+      {
+        "name": "call_discoverable_user_tool",
+        "arguments": {
+          "discoverable_tool_name": "submit_cash_back_dispute_0589",
+          "arguments": "{\"user_id\": \"nr47c2k9v5\", \"transaction_id\": \"txn_nr47c2k9v5_s03\"}"
+        },
+        "requestor": "user",
+        "action_id": "103_20"
+      }
+    ],
+    "nl_assertions": null,
+    "reward_basis": [
+      "DB"
+    ]
+  },
+  "annotations": null,
+  "user_tools": [
+    "call_discoverable_user_tool"
+  ],
+  "required_documents": [
+    "doc_credit_cards_credit_card_account_logistics_004",
+    "doc_credit_cards_credit_card_account_logistics_005",
+    "doc_credit_cards_credit_card_account_logistics_006",
+    "doc_credit_cards_credit_card_account_logistics_007",
+    "doc_credit_cards_credit_cards_(general)_003",
+    "doc_credit_cards_credit_cards_(general)_004",
+    "doc_credit_cards_credit_cards_(general)_014",
+    "doc_credit_cards_credit_cards_(general)_015",
+    "doc_credit_cards_credit_cards_(general)_016",
+    "doc_credit_cards_credit_card_replacements_001",
+    "doc_credit_cards_silver_rewards_card_002",
+    "doc_credit_cards_silver_rewards_card_004",
+    "doc_business_credit_cards_business_silver_rewards_card_002",
+    "doc_business_credit_cards_business_silver_rewards_card_005",
+    "doc_business_credit_cards_business_silver_rewards_card_012"
+  ]
+}
