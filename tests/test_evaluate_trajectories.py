@@ -302,6 +302,9 @@ class TestRegradingOptions:
         assert captured[0]["env_kwargs"] == {
             "read_log_allowlist": {"get_bank_account_transactions_9173"}
         }
+        results.info.retrieval_config_kwargs = {"knowledge_revision": None, "top_k": 2}
+        unchanged = self._capture_eval_kwargs(monkeypatch, results)
+        assert unchanged[0]["env_kwargs"] == captured[0]["env_kwargs"]
 
     def test_non_banking_domain_gets_no_env_kwargs(self, monkeypatch):
         results = Results(
@@ -311,6 +314,56 @@ class TestRegradingOptions:
         )
         captured = self._capture_eval_kwargs(monkeypatch, results)
         assert captured[0]["env_kwargs"] is None
+
+    def test_rescoring_restores_banking_knowledge_revision(self, monkeypatch):
+        from tau2.data_model.simulation import TextRunConfig
+        from tau2.runner.batch import _load_run_tasks
+        from tau2.runner.helpers import get_info
+
+        retrieval_kwargs = {"knowledge_revision": "business-savings-v1", "top_k": 2}
+        config = TextRunConfig(
+            domain="banking_knowledge",
+            language="en",
+            retrieval_config="golden_retrieval",
+            retrieval_config_kwargs=retrieval_kwargs,
+            num_tasks=1,
+        )
+        tasks = _load_run_tasks(config)
+        original = Results(
+            info=get_info(config, tasks=tasks),
+            tasks=tasks,
+            simulations=[_make_half_duplex_sim(tasks[0].id)],
+        )
+        restored = Results.model_validate_json(original.model_dump_json())
+        for fresh_tasks in (False, True):
+            if fresh_tasks:
+                restored.tasks[0].evaluation_criteria = EvaluationCriteria()
+            call = self._capture_eval_kwargs(
+                monkeypatch, restored, fresh_tasks=fresh_tasks
+            )[0]
+            assert call["env_kwargs"]["retrieval_variant"] == "golden_retrieval"
+            assert call["env_kwargs"]["retrieval_kwargs"] == retrieval_kwargs
+            assert call["env_kwargs"]["task"] is call["task"]
+            assert call["task"].evaluation_criteria == tasks[0].evaluation_criteria
+            assert "read_log_allowlist" in call["env_kwargs"]
+
+    def test_rescoring_rejects_banking_revision_in_another_domain(self, monkeypatch):
+        import pytest
+
+        from tau2.data_model.simulation import TextRunConfig
+        from tau2.runner.helpers import get_info
+
+        task = get_tasks("mock", task_ids=["create_task_1"])[0]
+        results = Results(
+            info=get_info(TextRunConfig(domain="mock", language="en"), tasks=[task]),
+            tasks=[task],
+            simulations=[_make_half_duplex_sim(task.id)],
+        )
+        results.info.retrieval_config_kwargs = {
+            "knowledge_revision": "business-savings-v1"
+        }
+        with pytest.raises(ValueError, match="banking"):
+            self._capture_eval_kwargs(monkeypatch, results)
 
     def test_fresh_tasks_reloads_task_definitions(self, monkeypatch):
         """--fresh-tasks must grade against the current data-dir task

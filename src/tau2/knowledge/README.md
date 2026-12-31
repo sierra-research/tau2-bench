@@ -44,6 +44,28 @@ The `bm25`, `openai_embeddings`, and `qwen_embeddings` configs can also be combi
 
 Note: `*_reranker` variants always require `OPENAI_API_KEY` for the pointwise LLM reranker, even when the base embedder uses a different provider (e.g. `qwen_embeddings_reranker` needs both `OPENROUTER_API_KEY` and `OPENAI_API_KEY`).
 
+## Business savings correction for custom English runs
+
+The published business savings procedure tells agents to pass `savings` to
+`open_bank_account_4821`. That value opens a personal savings account.
+The **`business-savings-v1`** knowledge revision corrects the instruction to
+`business_savings`, which selects the business eligibility checks and account
+type. See [issue #530](https://github.com/sierra-research/tau2-bench/issues/530).
+
+Select the revision alongside the retrieval method for a custom run:
+
+```sh
+uv run --extra knowledge tau2 run --benchmark none --domain banking_knowledge \
+  --language en --retrieval-config bm25 \
+  --retrieval-config-kwargs '{"knowledge_revision":"business-savings-v1"}' \
+  --task-ids task_056 --num-trials 1
+```
+
+Omit `knowledge_revision` to use the published procedure. The run saves the
+revision in `info.retrieval_config_kwargs` and uses it again when rescoring
+saved trajectories. Report the revision with custom results. Released banking
+benchmarks continue to use their original corpus.
+
 ## Embedding Cache
 
 Embedding-based configs (`openai_embeddings*`, `qwen_embeddings*`, `alltools`, `alltools-qwen`) cache document embeddings on disk at `data/.embeddings_cache` (gitignored). This avoids re-computing embeddings on repeated runs. The cache is automatically invalidated when document content changes.
