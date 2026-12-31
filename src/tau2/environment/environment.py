@@ -220,7 +220,19 @@ class Environment:
         """
         if not isinstance(assertion, EnvAssertion):
             raise ValueError(f"Assertion must be an EnvAssertion. Got {assertion}")
-        res = self.run_env_function_call(assertion)
+        try:
+            res = self.run_env_function_call(assertion)
+        except Exception as e:
+            if raise_assertion_error:
+                raise
+            # The assertion function itself raised (e.g. it looks up an object
+            # the agent never created). Score it as not met instead of letting
+            # the error escape grading and be retried as infrastructure.
+            logger.warning(
+                f"Env assertion {assertion.func_name} raised "
+                f"{type(e).__name__}: {e}; scoring it as not met"
+            )
+            return False
         if not isinstance(res, bool):
             raise ValueError(
                 f"Function {assertion.func_name} returned {type(res)} instead of bool"
