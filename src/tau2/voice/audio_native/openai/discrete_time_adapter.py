@@ -81,6 +81,11 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
             send_audio_instant=send_audio_instant,
         )
 
+        # A Live/WebRTC, Launa or custom subclass can own a different clock.
+        self._clock_audio_packets = (
+            type(self) is DiscreteTimeOpenAIAdapter and not send_audio_instant
+        )
+        self.realtime_pacing = self._clock_audio_packets
         self._chunk_size = int(
             self.audio_format.bytes_per_second * self._voip_interval_ms / 1000
         )
@@ -198,7 +203,11 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
                 self._async_run_tick(user_audio, tick_number),
                 timeout=self.tick_duration_ms / 1000
                 + DEFAULT_AUDIO_NATIVE_TICK_TIMEOUT_BUFFER,
+                cancel_on_timeout=self._clock_audio_packets,
             )
+        except TimeoutError:
+            self._tick_broken = self._clock_audio_packets
+            raise
         except Exception as e:
             logger.error(f"Error in run_tick (tick={tick_number}): {e}")
             raise
@@ -213,6 +222,50 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
             await self.provider.send_tool_result(call_id, result_str, request_response)
         self._pending_tool_results.clear()
 
+    async def _exchange_audio(self, send, receive):
+        """Keep a single reader through the end of a paced send."""
+        if not self._clock_audio_packets:
+            _, events = await asyncio.gather(send, receive)
+            return events
+
+        sender = asyncio.create_task(send)
+        reader = asyncio.create_task(receive)
+        try:
+            # Reopen the read window if the sender outlives the nominal tick.
+            # Use one reader at a time. A single long send can otherwise block
+            # when the server fills both sides of a duplex WebSocket.
+            events = []
+            while True:
+                done, _ = await asyncio.wait(
+                    (sender, reader), return_when=asyncio.FIRST_COMPLETED
+                )
+                if sender in done:
+                    _, batch = await asyncio.gather(sender, reader)
+                    events.extend(batch)
+                    break
+                events.extend(reader.result())
+                # Allow a due sender to finish. Also avoid spinning on
+                # injected receivers that return an empty batch instantly.
+                await asyncio.wait((sender,), timeout=0.001)
+                if sender.done():
+                    await sender
+                    break
+                reader = asyncio.create_task(
+                    self.provider.receive_events_for_duration(0.01)
+                )
+
+            if hasattr(type(self.provider), "drain_ready_events"):
+                events.extend(await self.provider.drain_ready_events())
+            return events
+        except (Exception, asyncio.CancelledError):
+            self._tick_broken = True
+            # Preserve the original exception type while joining both tasks.
+            for task in (sender, reader):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(sender, reader, return_exceptions=True)
+            raise
+
     async def _execute_tick(
         self,
         user_audio: bytes,
@@ -223,11 +276,15 @@ class DiscreteTimeOpenAIAdapter(DiscreteTimeAdapter):
         """OpenAI-specific: send audio, receive events, process events."""
 
         async def receive_events():
-            elapsed_so_far = asyncio.get_running_loop().time() - tick_start
-            remaining = max(0.01, (self.tick_duration_ms / 1000) - elapsed_so_far)
+            loop = asyncio.get_running_loop()
+            deadline = tick_start + self.tick_duration_ms / 1000
+            if self._clock_audio_packets:
+                remaining = max(0.0, max(deadline, self._packet_end) - loop.time())
+            else:
+                remaining = max(0.01, deadline - loop.time())
             return await self.provider.receive_events_for_duration(remaining)
 
-        _, events = await asyncio.gather(
+        events = await self._exchange_audio(
             self._send_audio_chunked(
                 user_audio, self.provider.send_audio, self._chunk_size
             ),

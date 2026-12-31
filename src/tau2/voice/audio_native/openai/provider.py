@@ -487,6 +487,25 @@ class OpenAIRealtimeProvider:
                 )
                 yield UnknownEvent(type="error", raw={"error": str(e)})
 
+    async def drain_ready_events(self) -> List[BaseRealtimeEvent]:
+        """Consume only messages already readable at the local tick boundary.
+
+        websockets.recv() supports cancellation without losing the next
+        message. A zero timeout allows immediate reads but never waits for
+        another frame. The normal receive task must have stopped first.
+        """
+        if not self.is_connected:
+            raise RuntimeError("Not connected to API")
+        events = []
+        try:
+            async with asyncio.timeout(0):
+                for _ in range(4096):
+                    raw = await self.ws.recv()
+                    events.append(parse_realtime_event(json.loads(raw)))
+        except TimeoutError:
+            return events
+        raise RuntimeError("Realtime event backlog exceeded the tick safety limit")
+
     async def receive_events_for_duration(
         self, duration_seconds: float
     ) -> List[BaseRealtimeEvent]:
@@ -501,6 +520,21 @@ class OpenAIRealtimeProvider:
             List of events received during the duration.
         """
         events = []
+        if (
+            duration_seconds < 0.01
+            and type(self).receive_events is OpenAIRealtimeProvider.receive_events
+        ):
+            # A 5 ms tick must not wait for a 10 ms idle poll. Keep custom
+            # Live and Launa receiver implementations on their own cadences.
+            try:
+                async with asyncio.timeout(max(0.0, duration_seconds)):
+                    async for event in self.receive_events():
+                        if not isinstance(event, TimeoutEvent):
+                            events.append(event)
+            except TimeoutError:
+                pass
+            return events
+
         end_time = asyncio.get_event_loop().time() + duration_seconds
 
         async for event in self.receive_events():

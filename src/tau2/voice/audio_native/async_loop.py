@@ -80,12 +80,16 @@ class BackgroundAsyncLoop:
             self._loop = None
             self._thread = None
 
-    def run_coroutine(self, coro: Any, timeout: float = 30.0) -> T:
+    def run_coroutine(
+        self, coro: Any, timeout: float = 30.0, *, cancel_on_timeout: bool = False
+    ) -> T:
         """Schedule *coro* on the background loop and block until it completes.
 
         Args:
             coro: An awaitable to execute on the background loop.
             timeout: Maximum seconds to wait for the result.
+            cancel_on_timeout: Cancel unfinished work on timeout and allow
+                up to one additional second for cleanup.
 
         Returns:
             The value returned by *coro*.
@@ -98,5 +102,25 @@ class BackgroundAsyncLoop:
             raise RuntimeError(
                 "BackgroundAsyncLoop is not running. Call start() first."
             )
-        future = asyncio.run_coroutine_threadsafe(coro, self._loop)
-        return future.result(timeout=timeout)
+        if not cancel_on_timeout:
+            return asyncio.run_coroutine_threadsafe(coro, self._loop).result(
+                timeout=timeout
+            )
+
+        finished = threading.Event()
+
+        async def supervised():
+            try:
+                return await coro
+            finally:
+                finished.set()
+
+        future = asyncio.run_coroutine_threadsafe(supervised(), self._loop)
+        try:
+            return future.result(timeout=timeout)
+        except TimeoutError:
+            # Cancelling the concurrent Future schedules task cancellation.
+            # Wait for the coroutine's finally block, not the Future's state.
+            if future.cancel():
+                finished.wait(timeout=1.0)
+            raise
