@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import os
 import shutil
+from types import SimpleNamespace
 from typing import Any, Dict, List
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pytest
 from loguru import logger
 
@@ -327,6 +329,49 @@ class TestKBSearchAndGrepAgreement:
         grep_out = toolkit.grep(pattern="fraud")
         assert "Fraud Prevention Guidelines" in kb_out
         assert "Fraud Prevention Guidelines" in grep_out
+
+
+@pytest.mark.parametrize("legacy_cache", [False, True])
+def test_qwen_warmup_shares_unprefixed_document_embeddings(
+    tmp_path, monkeypatch, legacy_cache
+):
+    from tau2.knowledge import embeddings_cache
+    from tau2.knowledge.document_preprocessors.embedding_indexer import EmbeddingIndexer
+    from tau2.knowledge.embedders import openrouter_embedder
+
+    cache = embeddings_cache.EmbeddingsCache(cache_dir=str(tmp_path))
+    docs = [{"id": "deposit", "text": "Savings accounts earn interest."}]
+    params = {"model": "qwen3-embedding-8b"}
+    monkeypatch.setattr(embeddings_cache, "_global_cache", cache)
+    monkeypatch.setattr(embeddings_cache, "_docs_cache", docs)
+    if legacy_cache:
+        cache.put(docs, "openrouter", np.array([[0.0, 1.0]]), ["deposit"], params)
+
+    def create(*, input, **_):
+        return SimpleNamespace(
+            data=[
+                SimpleNamespace(
+                    embedding=[1.0, 0.0] if text == docs[0]["text"] else [0.0, 1.0]
+                )
+                for text in input
+            ]
+        )
+
+    client = MagicMock()
+    client.embeddings.create.side_effect = create
+    monkeypatch.setattr(openrouter_embedder, "OpenAI", lambda **_: client)
+
+    embeddings_cache.warm_kb_cache([("openrouter", params)])
+    indexer = EmbeddingIndexer(embedder_type="openrouter", embedder_params=params)
+    state = {}
+    indexer.process(docs, state)
+
+    assert [
+        call.kwargs["input"] for call in client.embeddings.create.call_args_list
+    ] == [[docs[0]["text"]]]
+    assert state["doc_embeddings_doc_ids"] == ["deposit"]
+    assert state["doc_embeddings"].tolist() == [[1.0, 0.0]]
+    assert params == {"model": "qwen3-embedding-8b"}
 
 
 class TestLiveEmbeddingModelUsage:
