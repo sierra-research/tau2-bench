@@ -8,7 +8,6 @@ This classifier determines whether user authentication:
 """
 
 import json
-import re
 from typing import Literal, Optional
 
 from loguru import logger
@@ -88,26 +87,28 @@ def _parse_classification_response(
     response: str,
 ) -> tuple[Literal["succeeded", "failed", "not_needed"], str]:
     """Parse the LLM response into classification result."""
-    # Try to extract JSON from the response
-    json_match = re.search(r"\{[^{}]*\}", response, re.DOTALL)
-    if not json_match:
-        logger.warning(f"Could not find JSON in response: {response[:200]}")
-        return "not_needed", "Could not parse response"
-
-    try:
-        data = json.loads(json_match.group())
-        status = data.get("status", "not_needed")
-        reasoning = data.get("reasoning", "")
-
-        # Validate status
+    decoder = json.JSONDecoder()
+    cursor = 0
+    status_only = None
+    while (start := response.find("{", cursor)) != -1:
+        try:
+            data, cursor = decoder.raw_decode(response, start)
+        except json.JSONDecodeError:
+            cursor = start + 1
+            continue
+        status = data.get("status")
         if status not in ("succeeded", "failed", "not_needed"):
-            logger.warning(f"Invalid status '{status}', defaulting to 'not_needed'")
-            status = "not_needed"
+            continue
+        # A quoted tool result can carry a status before the judge's explanation.
+        if "reasoning" not in data:
+            status_only = status
+        elif isinstance(data["reasoning"], str):
+            return status, data["reasoning"]
 
-        return status, reasoning
-    except json.JSONDecodeError as e:
-        logger.warning(f"Failed to parse JSON: {e}")
-        return "not_needed", "Could not parse response"
+    if status_only is not None:
+        return status_only, ""
+    logger.warning("Could not find an authentication verdict in the response")
+    return "not_needed", "Could not parse response"
 
 
 class AuthenticationClassifier:
