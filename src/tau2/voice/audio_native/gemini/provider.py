@@ -964,6 +964,7 @@ class GeminiLiveProvider:
                     response_count = 0
                     deadline_forced_break = False
                     last_response_completed_audio_turn = False
+                    rotated_on_last_boundary = False
                     interaction_completed_in_iterator = False
                     async for response in turn:
                         if self._stop_receive:
@@ -972,6 +973,14 @@ class GeminiLiveProvider:
                         response_count += 1
                         # Parse and queue events
                         events = self._parse_response(response)
+                        if any(
+                            isinstance(
+                                event,
+                                (GeminiAudioDeltaEvent, GeminiTextDeltaEvent),
+                            )
+                            for event in events
+                        ):
+                            rotated_on_last_boundary = False
                         interaction_completed_in_iterator |= any(
                             isinstance(event, GeminiTurnCompleteEvent)
                             for event in events
@@ -980,29 +989,37 @@ class GeminiLiveProvider:
                             await self._event_queue.put(event)
 
                         # An extended-thinking interaction can contain several
-                        # spoken turns in one receive() iterator. Rotate the audio
-                        # item at each turn boundary so later speech is not
-                        # discarded with an interrupted earlier item.
+                        # spoken turns in one receive() iterator, and an
+                        # interruption ends the active output item without
+                        # ending the interaction. Rotate the audio item on both
+                        # boundaries so later speech is not discarded with an
+                        # interrupted earlier item.
                         server_content = getattr(response, "server_content", None)
                         last_response_completed_audio_turn = bool(
                             server_content
                             and getattr(server_content, "turn_complete", False)
                         )
-                        if last_response_completed_audio_turn:
-                            if not any(
+                        interrupted = bool(
+                            server_content
+                            and getattr(server_content, "interrupted", False)
+                        )
+                        if last_response_completed_audio_turn or interrupted:
+                            if last_response_completed_audio_turn and not any(
                                 isinstance(event, GeminiTurnCompleteEvent)
                                 for event in events
                             ):
                                 await self._event_queue.put(
                                     GeminiTurnCompleteEvent(type="turn.complete")
                                 )
-                            await self._event_queue.put(
-                                GeminiAudioDoneEvent(
-                                    type="audio.done",
-                                    item_id=self._current_item_id,
+                            if not rotated_on_last_boundary:
+                                await self._event_queue.put(
+                                    GeminiAudioDoneEvent(
+                                        type="audio.done",
+                                        item_id=self._current_item_id,
+                                    )
                                 )
-                            )
-                            self._current_item_id = self._generate_item_id()
+                                self._current_item_id = self._generate_item_id()
+                                rotated_on_last_boundary = True
 
                         # If GoAway was received and the deadline is approaching,
                         # force-break to reconnect before the server disconnects us.
@@ -1032,14 +1049,15 @@ class GeminiLiveProvider:
                             await self._event_queue.put(
                                 GeminiTurnCompleteEvent(type="turn.complete")
                             )
-                        await self._event_queue.put(
-                            GeminiAudioDoneEvent(
-                                type="audio.done",
-                                item_id=self._current_item_id,
+                        if not rotated_on_last_boundary:
+                            await self._event_queue.put(
+                                GeminiAudioDoneEvent(
+                                    type="audio.done",
+                                    item_id=self._current_item_id,
+                                )
                             )
-                        )
-                        # Generate new item ID for next turn
-                        self._current_item_id = self._generate_item_id()
+                            # Generate new item ID for next turn
+                            self._current_item_id = self._generate_item_id()
 
                     # GoAway reconnection: signal the adapter and exit.
                     # The adapter will call perform_pending_reconnection() at

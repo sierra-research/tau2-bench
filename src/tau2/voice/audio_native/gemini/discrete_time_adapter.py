@@ -419,14 +419,21 @@ class DiscreteTimeGeminiAdapter(DiscreteTimeAdapter):
             item_id = event.item_id or self._current_item_id
 
             # Skip audio from truncated item
-            if result.skip_item_id is not None and item_id == result.skip_item_id:
-                estimated_telephony_bytes = int(
-                    len(event.data)
-                    * self.audio_format.bytes_per_second
-                    / GEMINI_OUTPUT_BYTES_PER_SECOND
-                )
-                result.truncated_audio_bytes += estimated_telephony_bytes
-                return
+            if result.skip_item_id is not None:
+                if item_id == result.skip_item_id:
+                    estimated_telephony_bytes = int(
+                        len(event.data)
+                        * self.audio_format.bytes_per_second
+                        / GEMINI_OUTPUT_BYTES_PER_SECOND
+                    )
+                    result.truncated_audio_bytes += estimated_telephony_bytes
+                    return
+                result.skip_item_id = None
+
+            if result.was_truncated:
+                # GeminiInterruptionEvent already stripped interrupted-item chunks;
+                # any new audio accepted afterward belongs to the next item.
+                result.discard_excess_on_truncation = False
 
             # Store Gemini audio for conversion after tick
             gemini_audio_received.append((event.data, item_id))
@@ -459,14 +466,31 @@ class DiscreteTimeGeminiAdapter(DiscreteTimeAdapter):
         elif isinstance(event, GeminiInterruptionEvent):
             logger.debug("Interruption detected from Gemini")
             result.vad_events.append("interrupted")
-            # Clear buffered audio
+            # Clear buffered audio from the interrupted item (both pre-tick
+            # chunks moved into result.agent_audio_chunks by _async_run_tick
+            # and any same-tick pre-interruption chunks).
             if self._buffered_agent_audio:
                 buffered_bytes = sum(len(c[0]) for c in self._buffered_agent_audio)
                 result.truncated_audio_bytes += buffered_bytes
                 self._buffered_agent_audio.clear()
+            if result.agent_audio_chunks:
+                result.truncated_audio_bytes += sum(
+                    len(c[0]) for c in result.agent_audio_chunks
+                )
+                result.agent_audio_chunks.clear()
+            if gemini_audio_received:
+                for data, _ in gemini_audio_received:
+                    estimated_telephony_bytes = int(
+                        len(data)
+                        * self.audio_format.bytes_per_second
+                        / GEMINI_OUTPUT_BYTES_PER_SECOND
+                    )
+                    result.truncated_audio_bytes += estimated_telephony_bytes
+                gemini_audio_received.clear()
 
             # Mark truncation
             result.was_truncated = True
+            result.discard_excess_on_truncation = True
             result.skip_item_id = self._current_item_id
 
             # Reset audio converter state after interruption
