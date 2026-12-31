@@ -249,6 +249,7 @@ def review_simulation_full(
         policy=policy,
         interruption_enabled=interruption_enabled,
         review_model=review_model,
+        domain=results.info.environment_info.domain_name,
     )
 
     # review_simulation returns Review for FULL mode, auth_classification is not None
