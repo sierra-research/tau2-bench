@@ -249,23 +249,27 @@ def classify_retail_authentication(
             status=status, reasoning=reasoning, cost=0.0
         )
 
-    calls: dict[str, ToolCall] = {}
+    # Each call is kept with whether a look-up had already worked when it was made.
+    # Calls can overlap, so the order of the results alone doesn't show that.
+    calls: dict[str, tuple[ToolCall, bool]] = {}
+    found_with = None
     for step in _tool_steps(simulation):
         if isinstance(step, ToolCall):
-            calls[step.id] = step
+            calls[step.id] = (step, found_with is not None)
             continue
-        call = calls.get(step.id)
-        if call is None:
+        if step.id not in calls or step.error:
             continue
+        call, authenticated = calls[step.id]
         if call.name in RETAIL_IDENTITY_TOOLS:
-            if not step.error:
-                return result("succeeded", f"{call.name} found the user.")
-        elif not step.error and {"user_id", "order_id"} & call.arguments.keys():
+            found_with = found_with or call.name
+        elif not authenticated and {"user_id", "order_id"} & call.arguments.keys():
             return result(
                 "failed",
                 f"{call.name} was used on customer data before any look-up by "
                 "email or name + zip code had worked.",
             )
+    if found_with:
+        return result("succeeded", f"{found_with} found the user.")
     return result("failed", "No look-up by email or name + zip code worked.")
 
 

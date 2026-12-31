@@ -60,13 +60,27 @@ def test_full_duplex_with_late_results(steps, expected):
     assert classify_retail_authentication(simulation).status == expected
 
 
-def test_parallel_calls():
-    calls, results = build([(FIND, False), (OPEN_ORDER, True)])
+@pytest.mark.parametrize("look_up_worked", [True, False])
+@pytest.mark.parametrize("look_up_first", [True, False])
+def test_parallel_calls(look_up_worked, look_up_first):
+    steps = [(FIND, look_up_worked), (OPEN_ORDER, True)]
+    calls, results = build(steps if look_up_first else steps[::-1])
     messages = [
         AssistantMessage(role="assistant", tool_calls=calls),
         MultiToolMessage(role="tool", tool_messages=results),
     ]
     simulation = SimpleNamespace(ticks=None, messages=messages)
+    assert classify_retail_authentication(simulation).status == "failed"
+
+
+def test_customer_call_made_while_look_up_is_running():
+    calls, results = build([(FIND, True), (OPEN_ORDER, True)])
+    ticks = [
+        SimpleNamespace(agent_tool_calls=[calls[0]], agent_tool_results=[]),
+        SimpleNamespace(agent_tool_calls=[calls[1]], agent_tool_results=[results[0]]),
+        SimpleNamespace(agent_tool_calls=[], agent_tool_results=[results[1]]),
+    ]
+    simulation = SimpleNamespace(ticks=ticks, messages=None)
     assert classify_retail_authentication(simulation).status == "failed"
 
 
