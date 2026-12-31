@@ -292,8 +292,7 @@ def try_resume(
             )
             prev_simulation_results.save_metadata(save_path)
         else:
-            with open(save_path, "w") as fp:
-                fp.write(prev_simulation_results.model_dump_json(indent=2))
+            prev_simulation_results.save(save_path, format="json")
         if added_task_ids:
             logger.info(f"Updated results file with {len(added_task_ids)} new tasks")
         if infra_error_count > 0:
@@ -451,6 +450,8 @@ def create_checkpoint_fns(
                 )
                 return
             ckpt["simulations"].append(simulation.model_dump())
+            # A single-file checkpoint is complete without a cached index.
+            ckpt.pop("simulation_index", None)
             fd, tmp_path = tempfile.mkstemp(
                 suffix=".json", prefix=".results_", dir=save_path.parent
             )
@@ -481,6 +482,8 @@ def create_checkpoint_fns(
                 )
             ]
             ckpt["simulations"].append(simulation.model_dump())
+            # A single-file checkpoint is complete without a cached index.
+            ckpt.pop("simulation_index", None)
             fd, tmp_path = tempfile.mkstemp(
                 suffix=".json", prefix=".results_", dir=save_path.parent
             )

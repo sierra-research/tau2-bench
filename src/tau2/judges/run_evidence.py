@@ -282,6 +282,11 @@ class SavedRun:
         return Results._resolve_paths(self.results_path)[0]
 
     @cached_property
+    def _is_directory_format(self) -> bool:
+        # Resolving an adjacent JSON file can require reading the metadata.
+        return Results._detect_format(self.results_path) == "dir"
+
+    @cached_property
     def metadata(self) -> Results:
         stamp = self.metadata_path.stat()
         self._metadata_stamp = (stamp.st_size, stamp.st_mtime_ns)
@@ -390,7 +395,7 @@ class SavedRun:
         stamp = self.metadata_path.stat()
         if (stamp.st_size, stamp.st_mtime_ns) != self._metadata_stamp:
             raise ValueError("Saved run metadata changed after planning")
-        if Results._detect_format(self.results_path) == "dir":
+        if self._is_directory_format:
             _, directory = Results._resolve_paths(self.results_path)
             filename = (directory / f"{item.simulation_id}.json").resolve()
             if not filename.is_relative_to(directory.resolve()):
