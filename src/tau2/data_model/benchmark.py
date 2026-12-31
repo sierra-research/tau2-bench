@@ -547,6 +547,57 @@ def encode_conditions(config: "RunConfig") -> BenchmarkConditions:
     return VoiceBenchmarkConditions.model_validate(common)
 
 
+def condition_payload(conditions) -> dict:
+    """JSON form of a condition snapshot, whether it is a model or a dump."""
+    if isinstance(conditions, dict):
+        return dict(conditions)
+    return conditions.model_dump(mode="json")
+
+
+def fingerprint_conditions(conditions) -> str:
+    """Hash of the recorded condition snapshot, including operational fields."""
+    return hashlib.sha256(
+        json.dumps(
+            condition_payload(conditions), sort_keys=True, separators=(",", ":")
+        ).encode()
+    ).hexdigest()
+
+
+# Scheduling, retry, and logging fields. The first run records them, and a
+# later resume may change the live config without minting a second fingerprint.
+# Scoring and the results checkpoint treat the recorded snapshot as the run.
+OPERATIONAL_CONDITION_FIELDS = frozenset(
+    {
+        "max_concurrency",
+        "workers",
+        "provider_limits",
+        "log_level",
+        "verbose_logs",
+        "max_retries",
+        "retry_delay",
+    }
+)
+
+
+def evaluation_condition_payload(conditions) -> dict:
+    """Condition snapshot with scheduling, retry, and logging fields removed."""
+    payload = condition_payload(conditions)
+    for field in OPERATIONAL_CONDITION_FIELDS:
+        payload.pop(field, None)
+    return payload
+
+
+def differing_evaluation_fields(left, right) -> list[str]:
+    """Evaluation settings that differ, in stable order."""
+    before = evaluation_condition_payload(left)
+    after = evaluation_condition_payload(right)
+    return [
+        name
+        for name in sorted(set(before) | set(after))
+        if before.get(name) != after.get(name)
+    ]
+
+
 def shared_audio_config(audio: AudioNativeConfig, language: str) -> AudioNativeConfig:
     """Validate observed cell hints before removing their expected variation."""
     if audio.language != language:
@@ -716,21 +767,20 @@ class BenchmarkPlan(BenchmarkModel):
                     "Plan config selection differs from declared tasks/trials"
                 )
             common = encode_conditions(config)
-            fingerprint = hashlib.sha256(
-                json.dumps(
-                    common.model_dump(mode="json"),
-                    sort_keys=True,
-                    separators=(",", ":"),
-                ).encode()
-            ).hexdigest()
-            if (
-                common != record.conditions
-                or fingerprint != record.condition_fingerprint
-            ):
+            # The recorded snapshot stays the fingerprint. Live scheduling,
+            # retry, and logging fields may differ from that snapshot.
+            snapshot_changed = (
+                fingerprint_conditions(record.conditions)
+                != record.condition_fingerprint
+            )
+            evaluation_changed = bool(
+                differing_evaluation_fields(common, record.conditions)
+            )
+            if snapshot_changed or evaluation_changed:
                 raise ValueError(
                     "Plan config differs from recorded effective conditions"
                 )
-            fingerprints.add(fingerprint)
+            fingerprints.add(record.condition_fingerprint)
         if len(fingerprints) != 1:
             raise ValueError("Plan mixes different effective benchmark conditions")
         if self.partial != (self.selection.cells != self.frame.cells):

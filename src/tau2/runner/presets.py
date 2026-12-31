@@ -27,6 +27,7 @@ from tau2.data_model.benchmark import (
     BenchmarkSelection,
     CellFrame,
     call_mode_tag,
+    differing_evaluation_fields,
     encode_conditions,
 )
 from tau2.data_model.run_config import AudioNativeConfig
@@ -474,18 +475,30 @@ def extend_plan(previous: BenchmarkPlan, requested: BenchmarkPlan) -> BenchmarkP
         raise ValueError(
             "Cannot resume a different benchmark frame at the same output path"
         )
-    fingerprints = {
-        config.benchmark.condition_fingerprint
-        for config in previous.configs + requested.configs
-    }
-    if len(fingerprints) != 1:
+    # The first snapshot is the identity used by scoring and the results
+    # checkpoint. Replacing it with a new concurrency or log level would split
+    # one run into two fingerprints. An empty recorded plan has no snapshot.
+    if not previous.configs:
         raise ValueError(
             "Cannot resume different effective benchmark conditions; use a new output path"
+        )
+    anchor = previous.configs[0].benchmark
+    differing: list[str] = []
+    for config in previous.configs + requested.configs:
+        differing.extend(
+            differing_evaluation_fields(anchor.conditions, config.benchmark.conditions)
+        )
+    if differing:
+        names = ", ".join(dict.fromkeys(differing))
+        raise ValueError(
+            "Cannot resume different effective benchmark conditions; use a new output path "
+            f"({names})"
         )
     by_cell = {(config.language, config.domain): config for config in previous.configs}
     for config in requested.configs:
         key = (config.language, config.domain)
         old = by_cell.get(key)
+        config = config.model_copy(deep=True)
         if old is not None:
             local_ids = dict(zip(old.benchmark.selected_task_ids, old.task_ids))
             local_ids.update(zip(config.benchmark.selected_task_ids, config.task_ids))
@@ -494,11 +507,16 @@ def extend_plan(previous: BenchmarkPlan, requested: BenchmarkPlan) -> BenchmarkP
                 for task_id in config.benchmark.canonical_task_ids
                 if task_id in local_ids
             ]
-            config = config.model_copy(deep=True)
             config.task_ids = [local_ids[task_id] for task_id in selected]
-            config.benchmark = config.benchmark.model_copy(
-                update={"selected_task_ids": selected}
-            )
+        else:
+            selected = list(config.benchmark.selected_task_ids)
+        config.benchmark = config.benchmark.model_copy(
+            update={
+                "selected_task_ids": selected,
+                "conditions": anchor.conditions.model_copy(deep=True),
+                "condition_fingerprint": anchor.condition_fingerprint,
+            }
+        )
         by_cell[key] = config
     configs = [
         by_cell[(cell.language, cell.domain)]
