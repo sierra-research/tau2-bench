@@ -233,6 +233,7 @@ def compute_metrics(results: Results) -> AgentMetrics:
             total_simulations=0,
             total_tasks=0,
             infra_error_count=infra_error_count,
+            termination_infrastructure_error=infra_error_count,
         )
 
     df, df_pass_hat_k = prepare_dfs(results)
