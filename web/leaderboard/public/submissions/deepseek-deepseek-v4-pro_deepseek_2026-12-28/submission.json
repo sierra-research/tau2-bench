@@ -1,0 +1,70 @@
+{
+  "model_name": "deepseek/deepseek-v4-pro",
+  "model_organization": "DeepSeek",
+  "submitting_organization": "YH Intelligence Technology Co., Ltd.",
+  "submission_date": "2026-12-28",
+  "submission_type": "custom",
+  "modality": "text",
+  "contact_info": {
+    "email": "hanyueshen@yh-intel.com",
+    "name": "Henry Hanyue Shen",
+    "github": "Henry-Hanyue-Shen"
+  },
+  "results": {
+    "retail": {
+      "pass_1": 89.91228070175438,
+      "pass_2": 84.21052631578947,
+      "pass_3": 80.26315789473685,
+      "pass_4": 77.19298245614034,
+      "cost": 0.025544125701754388
+    },
+    "airline": {
+      "pass_1": 88.0,
+      "pass_2": 85.0,
+      "pass_3": 82.5,
+      "pass_4": 80.0,
+      "cost": 0.03192483668
+    },
+    "telecom": {
+      "pass_1": 98.46491228070175,
+      "pass_2": 97.22222222222221,
+      "pass_3": 96.27192982456141,
+      "pass_4": 95.6140350877193,
+      "cost": 0.03174795549122807
+    },
+    "banking_knowledge": {
+      "pass_1": 36.855670103092784,
+      "pass_2": 27.491408934707902,
+      "pass_3": 23.711340206185564,
+      "pass_4": 21.649484536082475,
+      "cost": 0.27197569696907214,
+      "retrieval_config": "bm25"
+    }
+  },
+  "is_new": true,
+  "trajectories_available": true,
+  "trajectory_files": {
+    "airline": "airline_results.json",
+    "banking_knowledge": "banking_knowledge_results.json",
+    "retail": "retail_results.json",
+    "telecom": "telecom_results.json"
+  },
+  "methodology": {
+    "evaluation_date": "2026-12-28",
+    "tau2_bench_version": "1.0.1",
+    "user_simulator": "deepseek/deepseek-v4-pro",
+    "notes": "Custom baseline entry: DeepSeek V4 Pro (deepseek/deepseek-v4-pro) as both agent and user simulator, temperature 0.0, reasoning_effort low; seed 300, max_steps 200, max_errors 10, 4 trials/task; all 1500 simulations completed with no infrastructure errors. Evaluation version: tau2-bench release v1.0.1 (tag v1.0.1, commit fc0055dc4e0a316c3f83133267fbd6faaa770992), run with its own task files, prompts, tools and evaluator; no tau2-bench code or task data was edited except the NL-assertion judge model setting described below. Banking_knowledge task/grading changes: v1.0.1 is the 'banking_knowledge grading fixes' release, so these Banking scores use the fixed grading and task data. Per the v1.0.1 CHANGELOG this means: extra read calls are no longer logged to the DB-hash comparison, only reads in the task's golden trajectory are (per-task read-log allowlist, #329); numeric tool arguments are normalized (#397); gold trajectories for tasks 077-086 were made agent-realizable (#402); bank account transactions are returned most-recent-first (#403); the task_074 gold ATM-fee refund was corrected from $8.00 to $14.50 and answer-leaking fee annotations were removed from task_072-074 (#374); and the Platinum Rewards cash-back document was fixed (#388). The release notes say banking_knowledge scores from tau2-bench < 1.0.1 must not be compared with scores from >= 1.0.1, so this Banking result is comparable only to v1.0.1-graded results. All 388 Banking simulations were graded live under v1.0.1; none were re-graded and no result was rescored. The run used the frozen v1.0.1 tag, not current main. Current main still loads the same 97 per-task files, but task_102 there has a revised user instruction (the simulated user now gives Ember Analytics' true incorporation date) and reworded NL-assertion text. We did not rerun under main. NL assertions: an LLM NL-assertion judge was used in retail and in one banking_knowledge task. Retail: 112 of 114 tasks include NL_ASSERTION in reward_basis. banking_knowledge: task_102 (tasks/task_102.json, the file that get_tasks() loads) has reward_basis [DB, NL_ASSERTION] and one NL assertion. All 4 task_102 trials scored DB 1.0 and NL_ASSERTION 0.0, giving reward 0.0. (The aggregate banking_knowledge/tasks.json lists task_102 as DB-only, but runs do not read it; see issue #599.) Airline's reward_basis does not include NL_ASSERTION, and telecom has no NL assertions, so neither domain called the judge. Because only the authorized DeepSeek API key was available, DEFAULT_LLM_NL_ASSERTIONS in tau2/config.py was set to deepseek/deepseek-flash (temperature 0.0, reasoning_effort low) instead of the v1.0.1 default gpt-4.1-2025-04-14. This one global setting applied to both the retail and banking_knowledge judgments. An earlier note said banking_knowledge had no NL assertions; that was wrong, and this note corrects it. Banking_knowledge used --retrieval-config bm25. This is a baseline custom configuration, not the experience-to-program method. Results: airline pass@1 88.00% (pass@4 80.00%), retail 89.91% (77.19%), telecom 98.46% (95.61%), banking_knowledge 36.86% (21.65%); domain-macro pass@1 78.31%, pass@4 68.61%. Authors and signatories: Hanyue Shen <hanyueshen@yh-intel.com> (GitHub: Henry-Hanyue-Shen), Xinling Liao <xinlingliao@yh-intel.com> (GitHub: Lfff09), and Yi'ou Yu <yiouyu@yh-intel.com> (GitHub: corniayu-913), all affiliated with YH Intelligence Technology Co., Ltd.",
+    "verification": {
+      "modified_prompts": false,
+      "omitted_questions": false
+    }
+  },
+  "reasoning_effort": "low",
+  "references": [
+    {
+      "title": "tau2-bench v1.0.1 evaluation code",
+      "url": "https://github.com/sierra-research/tau2-bench",
+      "type": "github"
+    }
+  ]
+}
