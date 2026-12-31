@@ -19,7 +19,7 @@ from tau2.multilingual.regional import PublishedRegionalBundle, ScenarioBundle
 
 def _policies(directory: Path) -> dict[str, str]:
     return {
-        p.name: p.read_text()
+        p.name: p.read_text(encoding="utf-8")
         for p in sorted((directory / "prompts").glob("*"))
         if p.is_file()
     }
@@ -70,7 +70,7 @@ def canonical_scenario(tasks: list[Task], data_root: Path) -> BankingScenarioBun
     """Load a control scenario with the same English KB and dynamic policy inputs."""
     directory = data_root / "tau2/domains/banking_knowledge"
     return BankingScenarioBundle(
-        database=json.loads((directory / "db.json").read_text()),
+        database=json.loads((directory / "db.json").read_text(encoding="utf-8")),
         tasks=tasks,
         policies=_policies(directory),
         knowledge_base_sha256=knowledge_digest(directory),

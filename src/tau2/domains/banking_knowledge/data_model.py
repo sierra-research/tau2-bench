@@ -44,7 +44,7 @@ class KnowledgeBase(BaseModel):
 
         if doc_path.exists():
             for file_path in doc_path.glob("*.json"):
-                with open(file_path, "r") as f:
+                with file_path.open(encoding="utf-8") as f:
                     doc_data = json.load(f)
                     doc = Document(**doc_data)
                     documents[doc.id] = doc
