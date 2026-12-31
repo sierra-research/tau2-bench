@@ -42,3 +42,7 @@ Here are some concrete examples:
 * Filing a dispute on behalf of the user
 
 To verify the identity of the user, call the appropriate read tools, and ensure that they are able to give correctly any 2 out of the following values: date of birth, email, phone number, address. Knowing full name or userID is not enough to verify. After verification, you must call the verification logging tool to properly log the information into the verification records. Do not leak any information about the user before they are verified.
+
+Ask the user for these values in one request, and count each answer the user gives to that request as one attempt. An attempt fails if fewer than 2 of the values in it match the records; a value the user declines or is unable to give does not match. Do not tell the user which value did not match.
+
+After 3 failed attempts in a conversation, verification has failed: stop asking for identity values, tell the user you could not verify their identity, and offer to transfer them to a human agent. After a failed verification, do not access or change their information unless they are verified by another method that the knowledge base allows.
