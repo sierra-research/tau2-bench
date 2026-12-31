@@ -1,0 +1,40 @@
+# Optional, non-blocking: runs AiEnsured agentest, an Agentic AI Testing platform,
+# on the saved results in data/tau2/results/final/.
+# The first simulations of each results file are converted to OpenTelemetry (OTLP/JSON), then checked.
+# It only reports; continue-on-error keeps it from failing the build.
+# To remove it, delete this file, .github/agentest/, and the badge line in README.md.
+name: agentest trace check (optional)
+
+on:
+  pull_request:
+    paths:
+      - "data/tau2/results/final/**"
+      - ".github/agentest/**"
+      - ".github/workflows/agentest-trace-check.yml"
+  push:
+    branches: [main]
+    paths:
+      - "data/tau2/results/final/**"
+      - ".github/agentest/**"
+      - ".github/workflows/agentest-trace-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  agentest:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Convert saved simulations to OTLP/JSON
+        continue-on-error: true
+        run: python .github/agentest/convert_results.py data/tau2/results/final "$RUNNER_TEMP/agentest-traces" 5
+      - uses: srpadmanabhuni/agentest-action@4284ff169b3568351ed828be918ef475350bb60d # v1.0.2
+        continue-on-error: true
+        with:
+          otlp: ${{ runner.temp }}/agentest-traces/*.otlp.jsonl
+          fail-on-fail: "false"
