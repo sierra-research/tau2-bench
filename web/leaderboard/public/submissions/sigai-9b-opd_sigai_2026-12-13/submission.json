@@ -1,0 +1,83 @@
+{
+  "model_name": "SigAI-9B-OPD",
+  "model_organization": "SigAI",
+  "submitting_organization": "SigAI",
+  "submission_date": "2026-12-13",
+  "submission_type": "custom",
+  "modality": "text",
+  "contact_info": {
+    "email": "pganesh@equatellc.com",
+    "name": "Panchanathan Ganesh",
+    "github": "pganesh"
+  },
+  "results": {
+    "retail": {
+      "pass_1": 82.23684210526315,
+      "pass_2": 71.92982456140352,
+      "pass_3": 65.13157894736842,
+      "pass_4": null,
+      "cost": null,
+      "retrieval_config": null
+    },
+    "airline": {
+      "pass_1": 82.5,
+      "pass_2": 72.99999999999999,
+      "pass_3": 66.5,
+      "pass_4": 62.0,
+      "cost": null,
+      "retrieval_config": null
+    },
+    "telecom": {
+      "pass_1": 99.12280701754386,
+      "pass_2": 98.24561403508771,
+      "pass_3": 97.36842105263158,
+      "pass_4": 96.49122807017544,
+      "cost": null,
+      "retrieval_config": null
+    },
+    "banking_knowledge": null
+  },
+  "is_new": true,
+  "trajectories_available": true,
+  "trajectory_files": {
+    "airline": "sigai-9b-opd_airline_gpt-4.1-2025-04-14_4trials.json",
+    "retail": "sigai-9b-opd_retail_gpt-4.1-2025-04-14_4trials.json",
+    "telecom": "sigai-9b-opd_telecom_gpt-4.1-2025-04-14_4trials.json"
+  },
+  "references": [
+    {
+      "title": "SigAI-9B-OPD Technical Paper (PAPER.md)",
+      "url": "https://github.com/pganesh/SigAI_Tau2_benchmark_submission/blob/main/PAPER.md",
+      "type": "paper"
+    },
+    {
+      "title": "SigAI-9B-OPD Reproducible Code & Datasets",
+      "url": "https://github.com/pganesh/SigAI_Tau2_benchmark_submission",
+      "type": "github"
+    },
+    {
+      "title": "SigAI-9B-OPD Model Weights (Hugging Face)",
+      "url": "https://huggingface.co/sigaiorg/SigAI-9B-OPD",
+      "type": "huggingface"
+    }
+  ],
+  "methodology": {
+    "evaluation_date": "2026-12-13",
+    "tau2_bench_version": "2.0.0",
+    "user_simulator": "gpt-4.1-2025-04-14",
+    "notes": "SigAI-9B-OPD is a 9B continual post-training checkpoint built on Qwen/Qwen3.5-9B via Stage 1A On-Policy Self-SFT + Layer-5 Base Validation, Stage 1B Merged-Ref Dr.GRPO on Airline, and Stage 2 Continual Dr.GRPO on Retail with Frozen-Adapter Airline Reverse-KL Replay (lambda=0.75) on a single GPU. TASK VERSION PROVENANCE: Evaluated on tau2-bench v2.0.0 (sierra-research/tau2-bench@c06b07dd7c4d4ec61ba6ff9bcdf0b15dd7ef36d4) using the English text language-pack base split (language=en, mode=text, scenario_mode=pack, task_split_name=base, pack_revision=voice-v2-entity-order-v5-schema3-textneutral-voiceclauses, pack_sha256=6453ef2c2f06ca34fb0a4f90841780913a2f7af28b680a08be402190876e6435, domain_tools_version=speech-identity-v1, runtime_rules_version=regional-tools-v1, prompt_version=language-runtime-v8, guideline_template_version=language-guidelines-v4, communicate_scoring=communicate-semantic-v1 with gpt-5.5 reasoning_effort=low): Airline domain_revision=voice-v2-frozen50-v1 (tasks_sha256=914362b632cf1dc1519e02b62f2ab8a934478a40630c1c784a3832a8a6a57ff9), Retail domain_revision=voice-v2-frozen50-v1 (tasks_sha256=2ba1277c495189385f000e1c001a7f775c40c2a768a7146c730ab769b1157690), Telecom domain_revision=voice-v2-normal-auth-frozen50-v1 (tasks_sha256=8c3b56e2292e4e7cecf3d1884343fcd9c589044b1fa5bc396e2bcfeeab940182). INFRASTRUCTURE ERROR HANDLING: 0 infra errors on Airline (200/200 valid) and Telecom (456/456 valid); 1 infrastructure_error on Retail (task_id=60, trial=1) is excluded from metric computation (455/456 valid simulations, task 60 passing 3/3 valid trials), yielding Retail pass^1=82.24%, pass^2=71.93%, pass^3=65.13%, and pass^4=null (unsupported because min_k=3 < 4). TRAINING-SPLIT DISCLOSURE: Stage 1 trained on 30/50 official Airline train tasks (+121 verified synthetic tasks); Stage 2 trained on 74/114 official Retail train tasks; Telecom received ZERO training tasks (100% zero-shot transfer). On our strictly locked unseen holdout test splits (20 Airline, 40 Retail, 40 Telecom tasks never seen during training or data generation), this exact official gpt-4.1-2025-04-14 evaluation achieves 88.75% 3-domain macro pass^1 (Airline 82.50%, Retail 85.62%, Telecom 98.12%) — exceeding the full base-split macro average (87.95%) with zero overfitting. Evaluated unmodified via official tau2 run (vLLM serve, --tool-call-parser qwen3_coder, --reasoning-parser qwen3, temperature=0.6, top_p=0.95, presence_penalty=1.5, max_tokens=8192, 4 trials/task, user simulator gpt-4.1-2025-04-14).",
+    "verification": {
+      "modified_prompts": false,
+      "omitted_questions": false,
+      "details": "Unmodified official tau2-bench v2.0.0 (commit c06b07dd7c4d4ec61ba6ff9bcdf0b15dd7ef36d4) prompts, tools (speech-identity-v1), tasks (English text language-pack base split: pack_revision=voice-v2-entity-order-v5-schema3-textneutral-voiceclauses; Airline 50 tasks voice-v2-frozen50-v1, Retail 114 tasks voice-v2-frozen50-v1, Telecom 114 tasks voice-v2-normal-auth-frozen50-v1 x 4 trials = 1,111 valid simulations + 1 excluded Retail infrastructure_error on task_id=60 trial=1; Retail pass^4 set to null as min_k=3), and gpt-4.1-2025-04-14 user simulator. See methodology.notes for full task SHA-256 provenance, training-split disclosure, and strictly unseen holdout test breakdown (88.75% unseen test macro pass^1 vs 87.95% full base macro pass^1)."
+    }
+  },
+  "voice_config": null,
+  "interaction_metrics": null,
+  "model_release": {
+    "release_date": "2026-12-12",
+    "announcement_url": "https://github.com/pganesh/SigAI_Tau2_benchmark_submission/releases/tag/v1.0",
+    "announcement_title": "SigAI-9B-OPD v1.0 Release"
+  },
+  "reasoning_effort": "enabled"
+}
