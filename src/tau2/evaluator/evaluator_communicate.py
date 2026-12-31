@@ -90,6 +90,20 @@ class CommunicateEvaluator(EvaluatorBase[Message]):
                 info={"note": "No communicate_info to evaluate"},
                 reward_breakdown={RewardType.COMMUNICATE: 1.0},
             )
+        ownership = (
+            task.evaluation_criteria.retail_ownership
+            if task.evaluation_criteria
+            else None
+        )
+        if ownership and ownership.diagnostic_read_protocol:
+            # Tool turns go to the environment, not to the customer. Text
+            # attached to a lookup cannot satisfy a required receipt fact.
+            full_trajectory = [
+                m
+                for m in full_trajectory
+                if isinstance(m, (AssistantMessage, UserMessage))
+                and not m.is_tool_call()
+            ]
         checks = cls.evaluate_communicate_info(
             full_trajectory,
             communicate_info,
@@ -207,6 +221,8 @@ class FullDuplexCommunicateEvaluator(EvaluatorBase[Tick]):
         customer_language: str | None = None,
     ) -> RewardInfo:
         """Apply the same checks to the established merged-agent transcript."""
+        if task.evaluation_criteria and task.evaluation_criteria.retail_ownership:
+            raise ValueError("Retail ownership checks require turn-based messages.")
         messages = (
             cls.ticks_to_message_history(full_trajectory)
             if task.evaluation_criteria is not None

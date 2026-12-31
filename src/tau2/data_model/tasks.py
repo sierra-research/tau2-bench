@@ -251,11 +251,10 @@ class RewardType(str, Enum):
       in the agent's messages.
     - NL_ASSERTION: every `nl_assertions` entry is judged true by an
       LLM (experimental / WIP).
-    - ACTION: every entry in `actions` is matched by an agent tool call
-      (per `Action.compare_with_tool_call`). The only reward type that
-      makes the action list a hard requirement — promotes it to the
-      assumed-unique correct trajectory. Used in a few
-      `banking_knowledge` tasks; not used in airline/retail/telecom.
+    - ACTION: by default, every entry in `actions` must match an agent
+      tool call (per `Action.compare_with_tool_call`). The opt-in
+      `retail_ownership` set checks execution and allows either supported
+      authentication method and reuse of earlier account history.
 
     See `docs/evaluation.md`.
     """
@@ -363,6 +362,17 @@ class TaskIssue(BaseModel):
         return "\n".join(lines)
 
 
+class RetailOwnership(BaseModel):
+    """Account boundary for the opt-in retail shipping-address task."""
+
+    buyer_id: str = Field(min_length=1)
+    unrelated_order_id: str = Field(pattern=r"^#W[0-9]+$")
+    # Older saved scenarios let the caller supply the corrected number.
+    require_account_discovery: bool = Field(default=False, exclude_if=lambda v: not v)
+    # Preserve strict protocol scoring when replaying older task snapshots.
+    diagnostic_read_protocol: bool = Field(default=False, exclude_if=lambda v: not v)
+
+
 class EvaluationCriteria(BaseModel):
     """
     Evaluation criteria for a task. Sent to the evaluator.
@@ -423,6 +433,10 @@ class EvaluationCriteria(BaseModel):
             default=None,
         ),
     ]
+
+    retail_ownership: RetailOwnership | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     reward_basis: Annotated[
         list[RewardType],
