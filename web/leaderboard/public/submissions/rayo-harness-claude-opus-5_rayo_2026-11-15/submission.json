@@ -27,8 +27,9 @@
   "reasoning_effort": "low",
   "methodology": {
     "evaluation_date": "2026-11-15",
+    "tau2_bench_version": "1.0.1",
     "user_simulator": "gpt-5.2",
-    "notes": "Rayo Harness (Claude Opus 5) runs Claude Opus 5 (effort low, adaptive thinking) inside Rayo's agent harness: learned operating procedures and helper tools loaded into the agent's context; the model weights are unchanged. Rayo built a twin of the banking environment, used existing trajectories to build and calibrate a verifier, and trained the harness on simulated data and Rayo's own agent runs in that twin, with the verifier scoring each iteration. Harness development used a subset of this benchmark's tasks and their grading, because banking_knowledge has no separate training split. 4 trials per task, alltools retrieval. Cost is the average agent spend per trajectory at Amazon Bedrock prices, excluding the user simulator.",
+    "notes": "Rayo Harness (Claude Opus 5) runs Claude Opus 5 (effort low, adaptive thinking) inside Rayo's agent harness: learned operating procedures and helper tools loaded into the agent's context; the model weights are unchanged. Rayo built a twin of the banking environment, used existing trajectories to build and calibrate a verifier, and trained the harness on simulated data and Rayo's own agent runs in that twin, with the verifier scoring each iteration. Harness development used a subset of this benchmark's tasks and their grading, because banking_knowledge has no separate training split. 4 trials per task, alltools retrieval. Cost is the average agent spend per trajectory at Amazon Bedrock prices, excluding the user simulator. Benchmark and grading version: tau2-bench v1.0.1 (git tag v1.0.1, commit fc0055dc4e0a316c3f83133267fbd6faaa770992), with its banking_knowledge task set, tools, user simulator and evaluator unmodified; each trajectory's reward is the evaluator's reward_info. The implementation reference in references documents how the agent plugs into tau2-bench, its helper tools and every helper prompt and runtime note verbatim, and the SHA-256 of each private harness file.",
     "verification": {
       "modified_prompts": true,
       "omitted_questions": false,
@@ -40,6 +41,11 @@
       "title": "Rayo",
       "url": "https://www.rayo.com",
       "type": "other"
+    },
+    {
+      "title": "Rayo Harness v4.1.3 implementation reference: benchmark and grading version, helper tools and prompts, file hashes",
+      "url": "https://gist.github.com/sunilmallya-rayo/c89bef45c55b24e77b7125b3467e5dff",
+      "type": "documentation"
     }
   ]
 }
