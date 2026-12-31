@@ -173,20 +173,25 @@ def get_tasks_pass_hat_k(results: Results) -> pd.DataFrame:
     df, max_k = get_metrics_df(results)
     if df.empty or max_k == 0:
         return pd.DataFrame()
-    dfs = []
-    for k in range(1, max_k + 1):
-        res = df.groupby("task_id")["success"].apply(
-            lambda df: pass_hat_k(len(df), df.sum(), k)
-        )
-        res.name = f"pass^{k}"
-        dfs.append(res)
-    df_pass_hat_k = pd.concat(dfs, axis=1)
+    # Every k uses the same number of successes and trials per task.
+    tasks = df.groupby("task_id")
+    counts = tasks["success"].agg(["size", "sum"])
+    df_pass_hat_k = pd.DataFrame(
+        {
+            f"pass^{k}": [
+                pass_hat_k(trials, successes, k)
+                for trials, successes in zip(counts["size"], counts["sum"])
+            ]
+            for k in range(1, max_k + 1)
+        },
+        index=counts.index,
+    )
     task_columns = [
         "task_num_agent_actions",
         "task_num_user_actions",
         "task_num_actions",
     ]
-    df_task_infos = df.groupby("task_id").first()[task_columns]
+    df_task_infos = tasks[task_columns].first()
     df_pass_hat_k = df_task_infos.join(df_pass_hat_k)
     return df_pass_hat_k
 
