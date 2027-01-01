@@ -14,9 +14,12 @@ permissions:
 jobs:
   sync:
     runs-on: ubuntu-latest
-    # The AWS keys live only in this environment, so each sync waits for a
+    # The AWS role trusts only this environment, so each sync waits for a
     # required reviewer (see docs/leaderboard-submission.md).
     environment: trajectory-upload
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Block egress except S3 and STS
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -29,6 +32,7 @@ jobs:
             s3.us-west-2.amazonaws.com:443
             sts.us-west-2.amazonaws.com:443
             sts.amazonaws.com:443
+            *.actions.githubusercontent.com:443
 
       - name: Checkout
         uses: actions/checkout@v4
@@ -36,8 +40,7 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          role-to-assume: ${{ vars.AWS_TRAJECTORY_UPLOAD_ROLE_ARN }}
           aws-region: us-west-2
 
       - name: Sync submission metadata to S3
