@@ -139,6 +139,11 @@ def _load_databases(db: "TransactionalDB") -> Dict[str, Dict[str, Dict[str, Any]
             "data": db.payment_history.data,
             "notes": db.payment_history.notes,
         }
+    if hasattr(db, "interest_discrepancy_reports"):
+        result["interest_discrepancy_reports"] = {
+            "data": db.interest_discrepancy_reports.data,
+            "notes": db.interest_discrepancy_reports.notes,
+        }
     return result
 
 
