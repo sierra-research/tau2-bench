@@ -277,7 +277,6 @@ class GymAgent(HalfDuplexAgent):
             agent's responses are controlled externally through the gym interface.
         """
         with self._lock:
-            self._agent_turn_finished.clear()
             logger.info(f"Got message: {message}")
             if isinstance(message, MultiToolMessage):
                 state.messages.extend(message.tool_messages)
@@ -288,6 +287,9 @@ class GymAgent(HalfDuplexAgent):
             # If message is None, we don't add it to the messages list
             self._observation = deepcopy(state.messages)
             logger.info(f"Setting observation: {self._observation}")
+            # Announce the turn only now: reset() and step() poll the turn flag
+            # and then read the observation without taking the lock.
+            self._agent_turn_finished.clear()
 
         # Wait for set_action() to provide the next action
         logger.info("Waiting for action")
@@ -485,7 +487,6 @@ class GymUser(HalfDuplexUser):
             user's responses are controlled externally through the gym interface.
         """
         with self._lock:
-            self._user_turn_finished.clear()
             logger.info(f"Got message: {message}")
             if isinstance(message, MultiToolMessage):
                 state.messages.extend(message.tool_messages)
@@ -494,6 +495,9 @@ class GymUser(HalfDuplexUser):
             # If message is None, we don't add it to the messages list
             self._observation = deepcopy(state.messages)
             logger.info(f"Setting user observation: {self._observation}")
+            # Announce the turn only now: reset() and step() poll the turn flag
+            # and then read the observation without taking the lock.
+            self._user_turn_finished.clear()
 
         # Wait for set_action() to provide the next action
         logger.info("Waiting for user action")
