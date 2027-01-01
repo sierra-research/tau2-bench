@@ -5,13 +5,16 @@ import pytest
 
 from tau2.agent.llm_agent import LLMAgent, LLMSoloAgent
 from tau2.data_model.message import AssistantMessage, UserMessage
+from tau2.data_model.simulation import TextRunConfig
 from tau2.data_model.tasks import EnvAssertion, InitialState, Task
 from tau2.environment.environment import Environment
+from tau2.evaluator.evaluator import EvaluationType
 from tau2.orchestrator.orchestrator import (
     DEFAULT_FIRST_AGENT_MESSAGE,
     Orchestrator,
     Role,
 )
+from tau2.runner import run_single_task
 from tau2.user.user_simulator import DummyUser, UserSimulator
 
 
@@ -379,6 +382,32 @@ def test_orchestrator_run_with_solo_agent(
             arguments={"task_id": "task_2", "expected_status": "pending"},
         )
     )
+
+
+def test_text_run_agent_cost_includes_greeting(
+    monkeypatch: pytest.MonkeyPatch, domain_name: str, base_task: Task
+):
+    """The greeting is not a model call, so it must not make the cost unknown."""
+
+    def reply(content: str, cost: float) -> AssistantMessage:
+        return AssistantMessage(role="assistant", content=content, cost=cost)
+
+    agent_replies = iter([reply("Which title?", 0.02), reply("Done.", 0.03)])
+    user_replies = iter([reply("Add a task.", 0.001), reply("Meeting", 0.002)])
+    monkeypatch.setattr(
+        "tau2.agent.llm_agent.generate", lambda **kwargs: next(agent_replies)
+    )
+    monkeypatch.setattr(
+        "tau2.user.user_simulator.generate",
+        lambda **kwargs: next(user_replies, reply("###STOP###", 0.003)),
+    )
+
+    simulation = run_single_task(
+        TextRunConfig(domain=domain_name), base_task, evaluation_type=EvaluationType.ENV
+    )
+
+    assert simulation.agent_cost == pytest.approx(0.05)
+    assert simulation.user_cost == pytest.approx(0.006)
 
 
 def test_validate_communication_default_is_false(
