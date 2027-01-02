@@ -65,6 +65,10 @@ def parse_action_string(action: str, requestor: str = "assistant") -> AssistantM
     # Check if it is a tool call JSON string
     try:
         tool_call = ToolCall.model_validate_json(action)
+        # The caller decides who is acting, as in the functional branch below.
+        # A "requestor" key in the JSON (or its "assistant" default) must not
+        # send the call to the other side's tools.
+        tool_call.requestor = requestor
         message = MessageClass(
             role=requestor,
             content=None,
