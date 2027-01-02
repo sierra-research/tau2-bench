@@ -35,9 +35,9 @@ scored. Submission preparation caps how many such clips a package may have.
 from enum import StrEnum
 
 from tau2.data_model.judges import StoredVerdict, is_fidelity_output_limit
-from tau2.data_model.message import AssistantMessage
 from tau2.data_model.simulation import SimulationRun
 from tau2.metrics.interaction_quality import InteractionMeasurements
+from tau2.utils.transcript.views import agent_messages, delivered_text
 
 INTERACTION_VERSION = "voice-v2-interaction-call-v1"
 EXPERIENCE_VERSION = "voice-v2-experience-call-v2"
@@ -203,31 +203,14 @@ def utterance_alignment(simulation: SimulationRun) -> dict[str, str]:
     """Map naturalness turn indexes to speech-fidelity clip indexes.
 
     Outside Live runs the two judges number utterances differently: fidelity
-    numbers every non-tool agent chunk group (chunks sharing an utterance ID),
-    silent ones included; naturalness numbers only the groups with delivered
-    speech text. Live runs use the shared segment ID instead.
+    numbers every non-tool agent chunk group (agent_messages), silent or
+    undelivered ones included; naturalness (build_agent_turns) numbers
+    only the groups with non-empty delivered_text. Live runs use the
+    shared segment ID instead.
     """
-    groups: list[list[AssistantMessage]] = []
-    current: set[str] = set()
-    for tick in simulation.ticks or []:
-        chunk = tick.agent_chunk
-        if chunk is None or chunk.is_tool_call():
-            continue
-        ids = set(chunk.utterance_ids or [])
-        if groups and current and ids and not current.isdisjoint(ids):
-            groups[-1].append(chunk)
-            current.update(ids)
-        else:
-            groups.append([chunk])
-            current = ids
     pairs: dict[str, str] = {}
-    for clip, chunks in enumerate(groups):
-        merged = (
-            chunks[0] if len(chunks) == 1 else AssistantMessage.merge_chunks(chunks)
-        )
-        if merged.contains_speech is False or not (
-            merged.audio_script_gold or merged.content
-        ):
+    for clip, merged in enumerate(agent_messages(simulation.ticks or [])):
+        if not delivered_text(merged):
             continue
         pairs[str(len(pairs))] = str(clip)
     return pairs
