@@ -398,6 +398,87 @@ def test_non_live_units_pair_by_agent_chunk_groups():
     assert call_quality.experience_counts(sim, verdicts) == (2, None)
 
 
+def test_non_live_alignment_skips_undelivered_script_gold_markup():
+    """Undelivered audio_script_gold markup (active="") has no delivered_text
+    and is skipped by naturalness, so utterance_alignment must skip it too.
+    """
+    ticks = [
+        Tick(
+            tick_id=0,
+            timestamp="0",
+            tick_duration_seconds=0.2,
+            agent_chunk=AssistantMessage(
+                role="assistant",
+                content="",
+                contains_speech=True,
+                utterance_ids=["a0"],
+                audio_script_gold=(
+                    '<message uuid="u0" active="">'
+                    "<chunk id=0>Cancelled before playback</chunk>"
+                    "</message>"
+                ),
+            ),
+        ),
+        Tick(
+            tick_id=2,
+            timestamp="2",
+            tick_duration_seconds=0.2,
+            agent_chunk=AssistantMessage(
+                role="assistant",
+                content="Hello",
+                contains_speech=True,
+                utterance_ids=["a1"],
+                audio_script_gold=(
+                    '<message uuid="u1" active="0"><chunk id=0>Hello</chunk></message>'
+                ),
+            ),
+        ),
+        Tick(
+            tick_id=4,
+            timestamp="4",
+            tick_duration_seconds=0.2,
+            agent_chunk=AssistantMessage(
+                role="assistant",
+                content="Confirmed",
+                contains_speech=True,
+                utterance_ids=["a2"],
+                audio_script_gold=(
+                    '<message uuid="u2" active="0">'
+                    "<chunk id=0>Confirmed</chunk></message>"
+                ),
+            ),
+        ),
+    ]
+    sim = _simulation(ticks)
+    assert call_quality.utterance_alignment(sim) == {"0": "1", "1": "2"}
+
+    # Clip 0 is undelivered (opportunity=False); clips 1 & 2 pass -> PASS, not UNSCORED.
+    verdicts_pass = {
+        "naturalness": _verdict(
+            "naturalness", [("0", True, False), ("1", True, False)]
+        ),
+        "speech_fidelity": _verdict(
+            "speech_fidelity",
+            [("0", False, False), ("1", True, False), ("2", True, False)],
+        ),
+    }
+    assert call_quality.experience_counts(sim, verdicts_pass) == (2, 0)
+    assert call_quality.experience_outcome(2, 0) == CallOutcome.PASS
+
+    # Fidelity violation on clip 2 must pair with turn 1 -> FAIL, not silently PASS.
+    verdicts_fail = {
+        "naturalness": _verdict(
+            "naturalness", [("0", True, False), ("1", True, False)]
+        ),
+        "speech_fidelity": _verdict(
+            "speech_fidelity",
+            [("0", True, False), ("1", True, False), ("2", True, True)],
+        ),
+    }
+    assert call_quality.experience_counts(sim, verdicts_fail) == (2, 1)
+    assert call_quality.experience_outcome(2, 1) == CallOutcome.FAIL
+
+
 def test_measurements_come_from_the_tick_timeline():
     assert measure_interaction(_simulation()) is None
     answered = measure_interaction(_timeline([(0, 9)], [(12, 20)], 40))
