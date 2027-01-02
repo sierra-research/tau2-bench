@@ -757,9 +757,10 @@ class Orchestrator(BaseOrchestrator[AgentT, UserT, Message]):
         Check for half-duplex specific termination conditions.
 
         Only checks max_steps/max_errors/timeout when not waiting for environment response.
+        An episode that already ended in this step keeps its termination reason.
         """
         # Skip termination checks if we're waiting for environment to respond
-        if self.to_role == Role.ENV:
+        if self.done or self.to_role == Role.ENV:
             return
 
         if self.step_count >= self.max_steps:

@@ -1,18 +1,27 @@
 from copy import deepcopy
+from types import SimpleNamespace
 from typing import Callable
 
 import pytest
 
 from tau2.agent.llm_agent import LLMAgent, LLMSoloAgent
-from tau2.data_model.message import AssistantMessage, UserMessage
+from tau2.data_model.message import AssistantMessage, ToolCall, UserMessage
+from tau2.data_model.semantic_communication import (
+    CommunicateScorer,
+    CommunicateScoring,
+)
+from tau2.data_model.simulation import TerminationReason
 from tau2.data_model.tasks import EnvAssertion, InitialState, Task
 from tau2.environment.environment import Environment
+from tau2.evaluator.evaluator import EvaluationType, evaluate_simulation
+from tau2.orchestrator.full_duplex_orchestrator import FullDuplexOrchestrator
 from tau2.orchestrator.orchestrator import (
     DEFAULT_FIRST_AGENT_MESSAGE,
     Orchestrator,
     Role,
 )
 from tau2.user.user_simulator import DummyUser, UserSimulator
+from tau2.user.user_simulator_base import STOP
 
 
 @pytest.fixture
@@ -511,3 +520,89 @@ def test_validate_communication_allows_valid_messages(
     # Should initialize successfully with valid message
     assert orchestrator.done is False
     assert orchestrator.termination_reason is None
+
+
+@pytest.mark.parametrize("orchestrator_cls", [Orchestrator, FullDuplexOrchestrator])
+@pytest.mark.parametrize(
+    "ended_with", [None, TerminationReason.USER_STOP, TerminationReason.AGENT_ERROR]
+)
+@pytest.mark.parametrize(
+    "step_count, num_errors, limit_reason",
+    [
+        pytest.param(5, 0, TerminationReason.MAX_STEPS, id="step-limit"),
+        pytest.param(4, 10, TerminationReason.TOO_MANY_ERRORS, id="error-limit"),
+    ],
+)
+def test_limits_keep_the_reason_an_episode_ended_with(
+    orchestrator_cls, ended_with, step_count, num_errors, limit_reason
+):
+    state = SimpleNamespace(
+        done=ended_with is not None,
+        termination_reason=ended_with,
+        to_role=Role.USER,
+        step_count=step_count,
+        max_steps=5,
+        num_errors=num_errors,
+        max_errors=10,
+        _check_timeout=lambda: None,
+    )
+    orchestrator_cls._check_termination(state)
+    assert state.done
+    assert state.termination_reason == (ended_with or limit_reason)
+
+
+def test_task_completed_on_the_last_step_is_evaluated(
+    domain_name: str,
+    get_environment: Callable[[], Environment],
+    task_with_env_assertions: Task,
+    monkeypatch,
+):
+    def agent_messages():
+        create_task = ToolCall(
+            id="call_1",
+            name="create_task",
+            arguments={"user_id": "user_1", "title": "Important Meeting"},
+        )
+        yield AssistantMessage(role="assistant", tool_calls=[create_task], cost=0.0)
+        yield AssistantMessage(role="assistant", content="Task created.", cost=0.0)
+
+    def user_messages():
+        yield UserMessage(role="user", content="Please create the task.", cost=0.0)
+        yield UserMessage(role="user", content=f"Thanks! {STOP}", cost=0.0)
+
+    environment = get_environment()
+    agent = LLMAgent(
+        tools=environment.get_tools(),
+        domain_policy=environment.get_policy(),
+        llm="test",
+    )
+    user = UserSimulator(llm="test", instructions="Create a task then stop.")
+    agent_replies, user_replies = agent_messages(), user_messages()
+    monkeypatch.setattr(
+        agent, "_generate_next_message", lambda message, state: next(agent_replies)
+    )
+    monkeypatch.setattr(
+        user,
+        "generate_next_message",
+        lambda message, state: (next(user_replies), state),
+    )
+
+    simulation = Orchestrator(
+        domain=domain_name,
+        user=user,
+        agent=agent,
+        environment=environment,
+        task=task_with_env_assertions,
+        max_steps=5,
+    ).run()
+
+    assert simulation.termination_reason == TerminationReason.USER_STOP
+    reward_info = evaluate_simulation(
+        simulation=simulation,
+        task=task_with_env_assertions,
+        evaluation_type=EvaluationType.ALL,
+        solo_mode=False,
+        domain=domain_name,
+        communicate_scoring=CommunicateScoring(scorer=CommunicateScorer.SUBSTRING),
+    )
+    assert reward_info.reward == 1.0
