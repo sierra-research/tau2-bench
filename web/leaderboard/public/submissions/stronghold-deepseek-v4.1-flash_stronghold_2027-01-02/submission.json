@@ -1,0 +1,55 @@
+{
+  "model_name": "Stronghold (DeepSeek-V4.1-Flash)",
+  "model_organization": "Stronghold",
+  "submitting_organization": "Stronghold",
+  "submission_date": "2027-01-02",
+  "submission_type": "custom",
+  "modality": "text",
+  "contact_info": {
+    "email": "nandhak6197@gmail.com",
+    "name": "Nandha K",
+    "github": "nandhak6197-a11y"
+  },
+  "results": {
+    "airline": null,
+    "retail": null,
+    "telecom": null,
+    "banking_knowledge": {
+      "pass_1": 43.29896907216495,
+      "pass_2": null,
+      "pass_3": null,
+      "pass_4": null,
+      "cost": null,
+      "retrieval_config": "alltools-qwen"
+    }
+  },
+  "is_new": true,
+  "trajectories_available": true,
+  "trajectory_files": {
+    "banking_knowledge": "stronghold-deepseek-v4.1-flash_banking_knowledge_alltools-qwen_glm-5.3-flash_1trial.json"
+  },
+  "references": [
+    {
+      "title": "Stronghold CLI Native Binary Releases",
+      "url": "https://github.com/nandhak6197-a11y/stronghold-releases",
+      "type": "github"
+    },
+    {
+      "title": "Verified Trajectory Archive (tau3-banking-trajectories-v1)",
+      "url": "https://github.com/nandhak6197-a11y/stronghold-releases/releases/tag/tau3-banking-trajectories-v1",
+      "type": "github"
+    }
+  ],
+  "reasoning_effort": "max",
+  "methodology": {
+    "evaluation_date": "2027-01-02",
+    "tau2_bench_version": "65e418bb (main, post-v1.0.1)",
+    "user_simulator": "adaption/glm-5.3-flash",
+    "notes": "Custom agentic framework submission (Stronghold v7.2.x) wrapping deepseek-v4.1-flash-1017 on banking_knowledge (tau3-Banking) with alltools-qwen retrieval (qwen3-embedding:8b 4096-dim dense embeddings over all 698 banking KB documents), a policy-grounding system prompt, dynamic context compaction with pinned fact ledger, and an independent pre-flight policy Critic auditing state-mutating tool calls against retrieved banking policy prior to execution. Evaluated across all 97/97 official banking_knowledge tasks (num_trials=1, seed=300, user_simulator=adaption/glm-5.3-flash, 0 omissions, 0 infrastructure errors, 0 hidden error leaks; user_stop=88, max_steps=9). Strict First-Clean merge policy applied across resumed slices (earliest clean graded attempt per task selected — zero cherry-picking across retries; 42/97 = 43.30% Pass^1, DB match 44/97; task_091 completed with reasoning_effort=low due to upstream 360s read timeouts under max effort). Benchmark commit: unmodified sierra-research/tau2-bench commit 65e418bb7cea9cbf546811ac9ec96e7f4468e6c4 (zero edits to src/ or data/tau2/). Trajectory SHA-256: a520a6e29413b04d54ad627121a6a00bab80bdcd3780c9fa2d6b7617c5118a9c.",
+    "verification": {
+      "modified_prompts": true,
+      "omitted_questions": false,
+      "details": "Custom agent scaffold (Stronghold policy-grounding prompt + pre-flight policy critic + context-compaction fact ledger) and non-default user simulator (adaption/glm-5.3-flash). Ran on unmodified sierra-research/tau2-bench commit 65e418bb7cea9cbf546811ac9ec96e7f4468e6c4 with alltools-qwen retrieval (qwen3-embedding:8b); 97/97 tasks completed with 0 omissions, 0 infrastructure errors, and strict first-clean selection (42/97 = 43.30% Pass^1)."
+    }
+  }
+}
