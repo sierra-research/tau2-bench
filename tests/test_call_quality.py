@@ -2,6 +2,7 @@
 
 import pytest
 
+from tau2.data_model.audio import AudioEncoding, AudioFormat
 from tau2.data_model.judges import StoredVerdict
 from tau2.data_model.message import AssistantMessage, Tick, UserMessage
 from tau2.data_model.simulation import SimulationRun
@@ -396,6 +397,63 @@ def test_non_live_units_pair_by_agent_chunk_groups():
         "speech_fidelity", [("0", True, False), ("1", True, False)]
     )
     assert call_quality.experience_counts(sim, verdicts) == (2, None)
+
+
+def test_utterance_alignment_skips_undelivered_streaming_markup():
+    """Chunk groups whose streaming markup delivered no text must be skipped."""
+    undelivered_gold = (
+        '<message uuid="a1" active=""><chunk id=0>Never aired</chunk></message>'
+    )
+    audio_fmt = AudioFormat(encoding=AudioEncoding.PCM_S16LE, sample_rate=16000)
+    sim = _simulation(
+        [
+            Tick(
+                tick_id=0,
+                timestamp="0",
+                tick_duration_seconds=0.2,
+                agent_chunk=AssistantMessage(
+                    role="assistant", content="Hello.", utterance_ids=["a0"]
+                ),
+            ),
+            Tick(
+                tick_id=1,
+                timestamp="1",
+                tick_duration_seconds=0.2,
+                agent_chunk=AssistantMessage(
+                    role="assistant",
+                    content="ignored",
+                    is_audio=True,
+                    audio_content="AAE=",
+                    audio_format=audio_fmt,
+                    audio_script_gold=undelivered_gold,
+                    utterance_ids=["a1"],
+                ),
+            ),
+            Tick(
+                tick_id=2,
+                timestamp="2",
+                tick_duration_seconds=0.2,
+                agent_chunk=AssistantMessage(
+                    role="assistant",
+                    content="",
+                    is_audio=True,
+                    audio_content="AAE=",
+                    audio_format=audio_fmt,
+                    audio_script_gold=undelivered_gold,
+                    utterance_ids=["a1"],
+                ),
+            ),
+            Tick(
+                tick_id=3,
+                timestamp="3",
+                tick_duration_seconds=0.2,
+                agent_chunk=AssistantMessage(
+                    role="assistant", content="Goodbye.", utterance_ids=["a2"]
+                ),
+            ),
+        ]
+    )
+    assert call_quality.utterance_alignment(sim) == {"0": "0", "1": "2"}
 
 
 def test_measurements_come_from_the_tick_timeline():
